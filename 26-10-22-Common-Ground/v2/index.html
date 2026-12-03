@@ -1,0 +1,2248 @@
+<!doctype html>
+<html lang="en" class="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Common Ground v2</title>
+<meta name="description" content="A shared map anyone can write on, swarming with machine text. Only what humans write holds still; where they write, the machine text decays.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&display=swap">
+<style>
+/*
+  One full-screen canvas draws the world, bottom to top:
+  written cells · the fade around the middle of the screen · cursors.
+  Everything else (toasts, HUD, intro) is HTML on top.
+*/
+:root{
+  --pink:#f6cef6;
+  --ocean:#000000;              /* v2: dark mode, black sea and land, white lines */
+  --ink:#000;
+  --paper:#fff;
+  --red:#ff2a1a;
+  --font-mono:"VT323", ui-monospace, Menlo, Consolas, monospace;
+  --font-label:"VT323", ui-monospace, monospace;
+  color-scheme:light;
+}
+/* v2 light mode: white ground, black writing. Remove class="light" from <html> to go back to dark mode. */
+:root.light{--ocean:#ffffff; --ink:#fff; --paper:#000}
+:root.light #zoom button:hover{background:#e6e6e6}
+:root.light #about .box{background:rgba(255,255,255,.94)}
+*{box-sizing:border-box}
+html,body{margin:0; height:100%; overflow:hidden; overscroll-behavior:none}
+body{background:var(--ocean); color:var(--paper); font-family:var(--font-mono)}
+#map{position:fixed; inset:0; width:100%; height:100%; touch-action:none; cursor:text; display:block}
+#ta{position:fixed; left:0; top:0; width:2px; height:20px; opacity:0; border:0; padding:0; margin:0; resize:none;
+  font-size:16px; background:transparent; color:transparent; caret-color:transparent; pointer-events:none; overflow:hidden}
+
+/* HUD */
+#hud{position:fixed; left:16px; bottom:14px; z-index:20; display:grid; gap:6px; font-size:16px; letter-spacing:.06em; pointer-events:none}
+#hud .row{display:flex; align-items:center; gap:8px}
+#hud .chip{background:var(--ink); border:1px solid var(--paper); padding:5px 8px; display:inline-flex; align-items:center; gap:8px; text-transform:uppercase}
+#me{display:inline-block; width:12px; height:12px; border:1px solid var(--paper)}
+/* "you" only shows after a few seconds without doing anything, and leaves as soon as you act */
+#hud .row{opacity:0; transition:opacity .25s}
+#hud.idle .row{opacity:1; transition:opacity 1.2s}
+#zoom{position:fixed; right:16px; bottom:14px; z-index:20; display:flex; gap:6px}
+#zoom button{font:inherit; font-size:20px; width:36px; height:36px; color:var(--paper); background:var(--ink); border:1px solid var(--paper); cursor:pointer; display:grid; place-items:center; padding:0}
+#infoBtn .q{display:grid; place-items:center; width:22px; height:22px; border:2px solid currentColor; border-radius:50%; font-size:18px; line-height:1; padding-bottom:3px}   /* VT323 sits low: lift the ? into the middle */
+/* About: a text on the sea, in the middle of the screen; a click anywhere outside it closes it */
+#about{position:fixed; inset:0; z-index:30; display:grid; place-items:center; padding:16px}
+#about[hidden]{display:none}
+#about .box{width:min(620px, 100%); max-height:calc(100vh - 32px); overflow:auto; background:rgba(0,0,0,.9); border:1.5px solid var(--paper); padding:clamp(18px, 4vw, 34px); font-size:clamp(20px, 2.2vw, 26px); line-height:1.2; color:var(--paper)}
+#about p{margin:0 0 .9em}
+#about p:last-child{margin:0}
+
+#zoom button:hover{background:#222}
+#zoom button:focus-visible, .pop button:focus-visible, .card button:focus-visible{outline:2px solid var(--pink); outline-offset:2px}
+
+/* Toasts */
+#toasts{position:fixed; top:16px; left:50%; transform:translateX(-50%); z-index:22; display:grid; gap:6px; justify-items:center; pointer-events:none; width:calc(100vw - 32px)}
+.toast{background:var(--ink); border:1.5px solid var(--paper); padding:8px 12px; font-size:18px; max-width:520px; text-align:center; animation:toast 4.2s forwards}
+.toast.good{border-color:var(--pink); color:var(--pink)}
+.toast.bad{border-color:var(--red)}
+@keyframes toast{0%{opacity:0; transform:translateY(-6px)} 6%{opacity:1; transform:none} 85%{opacity:1} 100%{opacity:0}}
+
+/* Intro: the question on the empty sea; the answer is typed straight onto the map below it */
+#intro{position:fixed; left:0; top:0; z-index:40; padding:clamp(20px, 5vw, 64px); pointer-events:none; transition:opacity .8s}
+#intro.gone{opacity:0}
+#intro[hidden]{display:none}
+#intro h1{font-family:var(--font-label); font-weight:400; font-size:clamp(32px, 6.5vw, 110px); line-height:.9; margin:0; color:var(--paper)}
+#qIn{position:fixed; left:0; top:0; width:2px; height:20px; opacity:0; border:0; padding:0; font-size:16px; resize:none; background:transparent; color:transparent; caret-color:transparent}
+#enterHint{position:fixed; z-index:40; right:clamp(16px, 3vw, 32px); bottom:clamp(14px, 3vw, 28px); font-size:18px; letter-spacing:.04em; opacity:0; transition:opacity 1.6s ease; pointer-events:none}
+#enterHint.on{opacity:.9}
+body.arriving #hud, body.arriving #zoom, body.arriving #testBtn{display:none}
+#testBtn{position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:20; font:inherit; font-size:18px; letter-spacing:.06em; padding:4px 12px; color:var(--paper); background:var(--ink); border:1px solid var(--paper); cursor:pointer}
+#testBtn.on{background:var(--paper); color:var(--ink)}
+/* dev panel (Ctrl+Shift+D): its own small, plain type, so it stays readable whatever font is tried */
+#dev{position:fixed; top:12px; left:12px; bottom:12px; width:330px; z-index:40; overflow:auto; background:#fff; color:#000; border:1px solid #000;
+  font:12px/1.35 ui-monospace, Menlo, monospace; box-shadow:4px 4px 0 rgba(0,0,0,.15)}
+#dev[hidden]{display:none}
+#dev .dh{position:sticky; top:0; display:flex; align-items:center; gap:8px; padding:8px 10px; background:#000; color:#fff}
+#dev .dh span{opacity:.6; flex:1}
+#dev .dh button{background:none; border:0; color:#fff; font-size:18px; cursor:pointer; padding:0 4px}
+#dev section{padding:8px 10px 10px; border-bottom:1px solid #ddd}
+#dev h3{margin:0 0 6px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:#888}
+#dev .row{display:grid; grid-template-columns:1fr auto; gap:2px 8px; align-items:center; margin:6px 0}
+#dev .row.range input{grid-column:1 / -1; width:100%}
+#dev .row.range output{color:#555}
+#dev .row.check{grid-template-columns:auto 1fr}
+#dev .row.color{grid-template-columns:1fr auto auto auto}
+#dev .row.color em{font-style:normal; color:#888; font-size:11px}
+#dev .row.color input{width:34px; height:22px; padding:0; border:1px solid #000; background:none}
+#dev .row.font{grid-template-columns:1fr auto}
+#dev .row.font input{grid-column:1 / -1}
+#dev select, #dev input[type=text], #dev textarea{font:inherit; border:1px solid #000; background:#fff; color:#000; padding:2px 4px}
+#dev textarea{width:100%; height:120px; margin:6px 0; resize:vertical; font-size:11px}
+#dev button{font:inherit; cursor:pointer}
+#dev .btns{display:flex; gap:6px; margin:6px 0}
+#dev .btns button, #dev .row.color button{border:1px solid #000; background:#fff; padding:3px 8px}
+#dev .btns button:hover, #dev .row.color button:hover{background:#000; color:#fff}
+#dev input[type=range]{width:100%; accent-color:#000}
+#dev .stat{color:#444; margin:4px 0}
+#dev .lean{display:flex; align-items:center; gap:6px; font-size:11px; color:#666}
+#dev .track{position:relative; flex:1; height:10px; border:1px solid #000; background:linear-gradient(90deg, #bbb, #fff 50%, #f2c9d8)}
+#dev .track::after{content:''; position:absolute; left:50%; top:-3px; bottom:-3px; width:1px; background:#000}
+#dev .track i{position:absolute; top:0; bottom:0; background:rgba(0,0,0,.25)}
+#dev .track b{position:absolute; top:-4px; bottom:-4px; width:4px; margin-left:-2px; background:#000}
+@media (prefers-reduced-motion: reduce){ .toast{animation-duration:5s} }
+</style>
+</head>
+<body>
+
+<canvas id="map" aria-label="Shared map. Click to place your cursor and type."></canvas>
+<textarea id="ta" aria-label="Type on the map" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+
+<div id="toasts" aria-live="polite"></div>
+
+<div id="hud">
+  <div class="row"><span class="chip"><span id="me"></span><span>you</span></span></div>
+</div>
+<button id="testBtn" type="button" title="Test: a fake human comes to write next to you (only on this screen). Click again to stop it.">TEST</button>
+<div id="zoom">
+  <button id="zin" type="button" aria-label="Zoom in">+</button>
+  <button id="zout" type="button" aria-label="Zoom out">−</button>
+  <button id="infoBtn" type="button" aria-label="About this project" title="About" aria-expanded="false" aria-controls="about"><span class="q" aria-hidden="true">?</span></button>
+</div>
+
+<div id="about" hidden>
+  <div class="box" role="dialog" aria-label="About this project">
+    <p>Most of what is written here is written by machines. Some of it is written by people. At first, you cannot quite tell which is which.</p>
+    <p>Writing costs ink, and ink comes back slowly. The autocomplete is always there to help: press Tab, and your ink fills up again. But every word it gives you pulls you towards the machines, and you start to see the world as they do. Write by hand, and the human voices come back, in colour.</p>
+    <p>When two people write close to each other, a line joins them. As long as it holds, their ink never runs out.</p>
+  </div>
+</div>
+
+<div id="intro">
+  <h1 id="introTitle">What differentiates<br>humans from robots?</h1>
+</div>
+<textarea id="qIn" aria-labelledby="introTitle" maxlength="240" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+<p id="enterHint">*press enter to validate</p>
+
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
+<script>
+// Same Firebase project as Lantern and the Shared Listening Room.
+// Common Ground v2 has its own map in bvh2/cg2, separate from Common Ground v1 (bvh2/carte2).
+const FIREBASE_CONFIG = {
+  apiKey:            "AIzaSyBRBVKFWJQUuRbbEpFQQsUakYUcaiXB1VE",
+  authDomain:        "vibe-724ae.firebaseapp.com",
+  databaseURL:       "https://vibe-724ae-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId:         "vibe-724ae",
+  storageBucket:     "vibe-724ae.firebasestorage.app",
+  messagingSenderId: "385206351842",
+  appId:             "1:385206351842:web:aa47b2a23c8a32a26e6bbb",
+};
+
+(() => {
+  // dev panel settings saved in this browser (Ctrl+Shift+D): the theme must be set before anything reads it
+  let DEV = {};
+  try { DEV = JSON.parse(localStorage.getItem('cg2-dev')) || {}; } catch (e) {}
+  if (DEV.theme) document.documentElement.classList.toggle('light', DEV.theme === 'light');
+  // ---- World. It wraps around like an old Mario level: walk off one edge and you come back on the
+  //      opposite one. Every coordinate is taken modulo the size of the map.
+  const ROOT = 'bvh2/cg2';
+  const CW = 11, CH = 20;                // px of world per character cell
+  const COLS = 384, ROWS = 208;          // COLS a multiple of 8 and ROWS even, so the field below tiles exactly
+  const WORLD_W = COLS * CW, WORLD_H = ROWS * CH;
+  let FONT_MONO = '"VT323", ui-monospace, Menlo, monospace';
+  let FONT_PX = 21, FONT_DY = 1;        // size of the letters (world px) and how far down they sit in their cell
+  // colours of what the canvas draws, for each mode (the page's own colours are CSS variables)
+  const LIGHT = document.documentElement.classList.contains('light');
+  const PAL = LIGHT ? {
+    bg: '#fff', back: '#fff', human: '#000000', machine: '#4a4a4a', cursor: '#000000', cursorEmpty: '#dcdde0', flash: '#000',
+    sugBox: '#eceef1', sugText: '#9a9fa8', tabBox: '#e4e6ea', tabText: '#6b7078', sel: 'rgba(0,0,0,.08)', selLine: '#000',
+    link: '#000000', pulse: '#9a9fa8', decayTo: 205, caret: '#000',
+  } : {
+    bg: '#000', back: '#000', human: null, machine: null, cursor: null, cursorEmpty: '#2b2d33', flash: '#fff',
+    sugBox: '#4a4e57', sugText: '#c9ced6', tabBox: '#000', tabText: '#e6e9ee', sel: 'rgba(255,255,255,.12)', selLine: '#fff',
+    link: null, pulse: '#fff', decayTo: null, caret: '#fff',
+  };
+  const ZMIN = .6, ZMAX = 3.2;           // you can step back a little, never far
+  const ZSTART = 1.8;                    // close enough to read
+  const ZBLUR = .8;                      // below this, all text is only a swarm of marks
+  const CALM_BUG = .002;                 // share of calm machine letters glitching for a moment, here and there
+  const BUG_SPREAD = 1.6;                // decay × this = share of machine letters glitching (typing nearby wakes them)
+  const MODEL = 'SmolLM2-360M-Instruct-q4f16_1-MLC', MODEL_F32 = 'SmolLM2-360M-Instruct-q4f32_1-MLC';
+  const WEBLLM = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.84/+esm';
+  const SEED = 7;
+  const PIECES_PER_BOT = 8;              // a persona clears its oldest piece before writing a ninth
+  const SWARM = 24;                      // small bots that never stop posting (templates, no language model)
+  const PIECES_PER_DRONE = 24;           // each one keeps this many posts on the map
+  const SEED_PIECES = 22;                // posts each drone already has when the map is created
+  const LINK_W = 40, LINK_H = 12;        // two humans this close (in cells) are joined by a line
+  // decay: every keystroke of a human unsettles the machine text around it
+  const AREA_X = 40, AREA_Y = 14;       // a keystroke wakes up the writer's text within this distance (cells)…
+  const DECAY_RX = 22, DECAY_RY = 8;     // …and shakes the machine letters this close around it
+  const DECAY_HIT = .06;                 // added right against the human text by one keystroke (1 = dead)
+  const DECAY_HEAL = .01;                // per second, when nobody writes nearby
+  const DECAY_FADE = 1400;               // ms a dying letter takes to vanish
+  const CLEARING_LIFE = 5 * 60 * 1000;  // ms a patch of dead machine text stays a place where drones come back to copy
+  const COPY_CHANCE = .25;               // share of a drone's posts that are a failed copy, when there is a clearing
+  const COPY_NEAR_X = 12, COPY_NEAR_Y = 4;   // a copy keeps at least this far from any human letter (cells)…
+  const COPY_FAR_X = 30, COPY_FAR_Y = 11;    // …and at most this far from the text it copies
+  const COPY_GAP_X = 20, COPY_GAP_Y = 6;     // and this far from another recent copy
+  const TYPE_RECENT = 2500;              // ms: someone typed this recently, they are typing "now"
+  const CROWD_W = 40, CROWD_H = 12;      // humans typing this close (cells) to each other form a crowd
+  const CROWD_GROW = .75, CROWD_MAX = 3.2;   // each extra human typing nearby widens the decay radius by this much (×), up to this
+  const CHARGE_MAX = 70;                 // pressure of a crowd at its highest (each keystroke in a crowd of n adds n - 1)
+  const CHARGE_LEAK = 4;                 // pressure lost per second
+  // ink (v2): writing a letter costs ink; it comes back slowly by itself, or at once by taking the autocomplete
+  const INK_MAX = 100;                   // letters you can write with a full cursor
+  let INK_REGEN = .35;                 // ink back per second when you wait (empty → full in about 5 min)
+  let INK_PER_TAB = 2;                 // ink back for each letter of autocomplete taken with Tab
+  // sight (v2): the map only shows around the middle of the screen (it follows the camera, not the cursor):
+  // opaque in the middle, more and more transparent further away, then nothing. Cursors give no light.
+  let LIGHT_R = 900;                   // world px seen around the middle of the screen (about 82 columns, 45 rows)
+  const LIGHT_PX = 8;                    // world px per square of the fade, so its edge is pixelated like the coasts
+  let LIGHT_FULL = .4;                 // share of the radius that is fully opaque; it fades out from there to the edge
+  // the pharmakon (v2): each visitor leans one way. Writing by hand leans towards the humans, taking the
+  // autocomplete towards the machines; you see more of the side you lean to and less of the other.
+  let SEE_BASE = .6;                   // share of each side's messages seen at first, in between
+  let LEAN_HAND = .003;                // lean per letter written by hand (about 330 to go all the way)
+  let LEAN_AUTO = .006;                // lean the other way per letter taken from the autocomplete
+  // colour (v2): human text is black (or grey, in dark mode) and takes on its writer's colour as I lean
+  // towards the humans; linked humans write in colour, and the human text around them warms up slowly
+  let WARM_IN = 5000, WARM_OUT = 8000; // ms for the colour around a link to come all the way, and to go
+  const WARM_RX = 44, WARM_RY = 16;      // cells around the middle of a link that take on colour
+  let TEST_MS = 45000;                 // ms the TEST button's fake human stays
+  let SUGGEST_DELAY = 400;             // ms after a keystroke before the autocomplete shows, like a code copilot
+  let bots = {};                         // persona -> { id, k, pieces }, mirrored from the database
+  let swarm = {};                        // drone index -> { id, k, pieces, kind }, mirrored too
+  const mod = (a, n) => ((a % n) + n) % n;
+  const wdelta = (d, n) => d - Math.round(d / n) * n;   // shortest signed distance on a loop of length n
+  const keyOf = (x, y) => mod(y, ROWS) * COLS + mod(x, COLS);
+
+  // ---- Land grows out of the text. Every written letter adds a soft bump of mass to a coarse field;
+  //      wherever the mass, roughened by noise, passes a threshold, there is land. It is not drawn (v2),
+  //      but the machines use it to find where to write.
+  const F = 8, FW = WORLD_W / F, FH = WORLD_H / F;   // mass field, 8 world px per value
+  const R = 24;                                       // reach of one letter, in field px (192 world px)
+  const T = 4;                                        // mass needed for land: a short word makes an islet
+  const DENS = new Float32Array(FW * FH);
+  const NM = new Float32Array(FW * FH);               // coastline noise, multiplies the mass
+
+  // value noise that tiles: the lattice repeats every px × py cells, so the coast matches across the seam
+  const hash = (ix, iy) => {
+    let h = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(SEED, 982451653);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  const noise = (x, y, px, py) => {
+    const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const x0 = mod(ix, px), x1 = mod(ix + 1, px), y0 = mod(iy, py), y1 = mod(iy + 1, py);
+    const a = hash(x0, y0), b = hash(x1, y0), c = hash(x0, y1), d = hash(x1, y1);
+    return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+  };
+  const fbm = (x, y, px, py, oct) => { let s = 0, amp = .5; for (let i = 0; i < oct; i++) { s += amp * noise(x, y, px, py); amp *= .5; x *= 2; y *= 2; px *= 2; py *= 2; } return s; };
+  {
+    const P1x = Math.round(WORLD_W / 150), P1y = Math.round(WORLD_H / 150), P2x = Math.round(WORLD_W / 45), P2y = Math.round(WORLD_H / 45);
+    for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
+      const u = x / FW, v = y / FH;
+      NM[y * FW + x] = Math.max(0, .1 + 1.9 * fbm(u * P1x + 3, v * P1y, P1x, P1y, 6) - .35 * noise(u * P2x, v * P2y, P2x, P2y));
+    }
+  }
+
+  const KX = [], KY = [], KW = [];
+  for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+    const d = Math.hypot(dx, dy);
+    if (d < R) { KX.push(dx); KY.push(dy); KW.push((1 - d / R) ** 2); }
+  }
+  // field px of a cell; works on unwrapped cell coordinates too, since FW * F === COLS * CW
+  const fxOf = x => Math.floor((x * CW + CW / 2) / F), fyOf = y => Math.floor((y * CH + CH / 2) / F);
+  const isLand = (cx, cy) => { const i = mod(fyOf(cy), FH) * FW + mod(fxOf(cx), FW); return DENS[i] * NM[i] > T; };
+
+  function mass(x, y, s) {
+    const fx = fxOf(mod(x, COLS)), fy = fyOf(mod(y, ROWS));
+    for (let k = 0; k < KW.length; k++) {
+      let X = fx + KX[k], Y = fy + KY[k];
+      if (X < 0) X += FW; else if (X >= FW) X -= FW;
+      if (Y < 0) Y += FH; else if (Y >= FH) Y -= FH;
+      DENS[Y * FW + X] += s * KW[k];
+    }
+  }
+
+  const TAU = Math.PI * 2;
+
+  // ---- Small helpers
+  const $ = id => document.getElementById(id);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const pick = a => a[(Math.random() * a.length) | 0];
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const randId = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
+  // v2: every writer gets one of six very pale pastels (Pantone 649, 5175, 489, 351, 607, 7541 U)
+  const PASTELS = ['#e1e8f4', '#efe2e9', '#f7dfd8', '#d8ebdd', '#fbf7da', '#eceff3'];
+  function randColor(h) {
+    // a hue, if given, picks the pastel (so the bots spread over the six); otherwise at random
+    return h === undefined ? pick(PASTELS) : PASTELS[Math.floor(((h % 360) + 360) % 360 / 60)];
+  }
+  // any colour read from the database becomes one of the pastels (colours stored before v2's palette were bright)
+  const okColor = k => {
+    if (typeof k !== 'string') return PASTELS[5];
+    k = k.toLowerCase();
+    if (PASTELS.includes(k)) return k;
+    let h = 0; for (const ch of k) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return PASTELS[h % PASTELS.length];
+  };
+
+  // colour helpers: a readable version of a pastel (same hue, deeper), a grey of the same lightness,
+  // and a mix of two colours; all hex, all cached
+  const hexRgb = k => [1, 3, 5].map(j => parseInt(k.slice(j, j + 2), 16));
+  const rgbHex = c => '#' + c.map(v => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0')).join('');
+  const colCache = new Map();
+  let VIVID_S = .62, VIVID_L = LIGHT ? .44 : .7;   // saturation and lightness of the writers' colours on the map
+  function vivid(k) {
+    let v = colCache.get('v' + k);
+    if (v) return v;
+    const [r, g, b] = hexRgb(k).map(x => x / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    let h = 0;
+    if (mx !== mn) { const d = mx - mn; h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; }
+    const S = VIVID_S, L = VIVID_L, A = S * Math.min(L, 1 - L);
+    const f = n => { const q = (n + h * 2) % 12; return 255 * (L - A * Math.max(-1, Math.min(q - 3, 9 - q, 1))); };
+    v = rgbHex([f(0), f(8), f(4)]); colCache.set('v' + k, v);
+    return v;
+  }
+  const greyOf = k => { const c = hexRgb(k), g = (c[0] + c[1] + c[2]) / 3; return rgbHex([g, g, g]); };
+  function mixHex(a, b, t) {
+    t = Math.round(clamp(t, 0, 1) * 12) / 12;
+    if (t === 0) return a; if (t === 1) return b;
+    const id = a + b + t;
+    let v = colCache.get(id);
+    if (!v) { const ca = hexRgb(a), cb = hexRgb(b); v = rgbHex(ca.map((x, i) => x + (cb[i] - x) * t)); if (colCache.size > 5000) colCache.clear(); colCache.set(id, v); }
+    return v;
+  }
+  // a human letter's colour, from black (grey in dark mode) to its writer's colour
+  const humanColour = (k, a) => mixHex(PAL.human || greyOf(k), LIGHT ? vivid(k) : k, a);
+  const strHash = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619); return (h >>> 0) / 4294967296; };
+
+  const me = { id: randId(), color: randColor() };
+  $('me').style.background = me.color;
+
+  // ---- Shared state, mirrored from the database
+  const cells = new Map();     // y * COLS + x -> { c, k, o }   (o = id of whoever wrote it)
+  const cursors = new Map();   // id -> { x, y, k }   everyone else, the machines included
+  const machineIds = new Set();   // ids of the personas and the drones
+  const pieceIdx = new Map();     // machine id -> the places of its pieces, each with its own fixed number
+  function refreshMachines() {
+    machineIds.clear(); pieceIdx.clear();
+    for (const b of [...Object.values(bots), ...Object.values(swarm)]) if (b && b.id) {
+      machineIds.add(b.id);
+      pieceIdx.set(b.id, Object.entries(b.pieces || {}).map(([pk, pc]) => ({ x: pc.x | 0, y: pc.y | 0, w: pc.w | 0, h: pc.h | 0, hk: hash(keyOf(pc.x | 0, pc.y | 0), 11) })));
+    }
+  }
+  // a human wrote it: not a machine, and not one of the first inhabitants seeded with the map
+  const isHuman = v => !!v && !machineIds.has(v.o) && !(typeof v.o === 'string' && v.o.startsWith('native'));
+  let offset = 0;              // server clock offset
+  const serverNow = () => Date.now() + offset;
+
+  // ---- Connections. Two human cursors close to each other are joined by a line of pixels.
+  let links = [];
+  function findLinks() {
+    const people = [];
+    for (const [id, c] of cursors) if (!machineIds.has(id)) people.push({ id, x: c.x, y: c.y, k: c.k });
+    if (live) people.push({ id: me.id, x: caret.x, y: caret.y, k: me.color });
+    links = [];
+    for (let i = 0; i < people.length; i++) for (let j = i + 1; j < people.length; j++) {
+      const a = people[i], b = people[j];
+      if (Math.abs(wdelta(a.x - b.x, COLS)) > LINK_W || Math.abs(wdelta(a.y - b.y, ROWS)) > LINK_H) continue;
+      // the pressure building between them makes the pulse run faster
+      let charge = 0;
+      for (const c of charges) if (Math.abs(wdelta(c.x - a.x, COLS)) <= CROWD_W && Math.abs(wdelta(c.y - a.y, ROWS)) <= CROWD_H) charge = Math.max(charge, c.v / CHARGE_MAX);
+      links.push({ a, b, charge: Math.min(1, charge) });
+    }
+    inkFree = devInfinite || live && links.some(l => l.a.id === me.id || l.b.id === me.id);
+    // the colour that grows around each link, slowly
+    linkedIds.clear();
+    for (const e of linkWarm.values()) e.live = false;
+    for (const l of links) {
+      linkedIds.add(l.a.id); linkedIds.add(l.b.id);
+      const key = [l.a.id, l.b.id].sort().join('|'), e = linkWarm.get(key) || { w: 0 };
+      e.live = true;
+      e.x = mod(l.a.x + wdelta(l.b.x - l.a.x, COLS) / 2, COLS); e.y = mod(l.a.y + wdelta(l.b.y - l.a.y, ROWS) / 2, ROWS);
+      linkWarm.set(key, e);
+    }
+  }
+  const linkWarm = new Map();    // pair of ids -> { w: 0..1, x, y, live }
+  const linkedIds = new Set();   // humans linked right now
+  function stepWarm(dt) {
+    for (const [key, e] of linkWarm) {
+      const w = clamp(e.w + (e.live ? dt * 1000 / WARM_IN : -dt * 1000 / WARM_OUT), 0, 1);
+      if (w !== e.w) { e.w = w; dirty = true; }
+      if (!e.live && w <= 0) linkWarm.delete(key);
+    }
+  }
+  // how much colour the human text has here because of the links around (0..1)
+  function warmAt(x, y) {
+    let m = 0;
+    for (const e of linkWarm.values()) {
+      if (e.w <= 0) continue;
+      const d = Math.max(Math.abs(wdelta(x - e.x, COLS)) / WARM_RX, Math.abs(wdelta(y - e.y, ROWS)) / WARM_RY);
+      m = Math.max(m, e.w * clamp(1.3 - d, 0, 1));
+    }
+    return m;
+  }
+
+  // ---- Decay. When a human types, the machine text all around their territory (around everything
+  //      they wrote nearby, not only the letter just typed) is shaken a little. Enough typing and it
+  //      loses its colour, crawls faster, then fades away letter by letter, and the machines' land
+  //      shrinks with it. Every browser sees the same keystrokes, so every browser watches it die.
+  const decay = new Map();     // key -> 0..1
+  const dying = new Map();     // key -> time its fading starts
+  const clearings = [];        // { x, y, t } where machine text died, so the drones know where to come back
+  // ---- Crowds. Humans typing at the same time close to each other kill the machine text much
+  //      further around them, and the longer they keep at it together, the faster the link between them pulses.
+  const typing = new Map();    // human id -> { x, y, t } of their last keystroke
+  const charges = [];          // { x, y, v, t } pressure building where a crowd types
+  function crowdAt(x, y, now) {
+    const out = [];
+    for (const [id, p] of typing) {
+      if (now - p.t > TYPE_RECENT) { typing.delete(id); continue; }
+      if (Math.abs(wdelta(p.x - x, COLS)) <= CROWD_W && Math.abs(wdelta(p.y - y, ROWS)) <= CROWD_H) out.push(p);
+    }
+    return out;
+  }
+  function charge(x, y, crowd, now) {
+    // the middle of the crowd
+    let mx = 0, my = 0;
+    for (const p of crowd) { mx += wdelta(p.x - x, COLS); my += wdelta(p.y - y, ROWS); }
+    const cx = mod(Math.round(x + mx / crowd.length), COLS), cy = mod(Math.round(y + my / crowd.length), ROWS);
+    let c = charges.find(c => Math.abs(wdelta(c.x - cx, COLS)) <= CROWD_W && Math.abs(wdelta(c.y - cy, ROWS)) <= CROWD_H);
+    if (!c) { c = { x: cx, y: cy, v: 0, t: now }; charges.push(c); }
+    c.x = cx; c.y = cy; c.t = now;
+    c.v = Math.min(c.v + crowd.length - 1, CHARGE_MAX);
+  }
+  function stepCharges(dt, now) {
+    for (let i = charges.length - 1; i >= 0; i--) {
+      const c = charges[i];
+      c.v = Math.max(0, c.v - CHARGE_LEAK * dt);
+      if (!c.v && now - c.t > 6000) charges.splice(i, 1);
+    }
+  }
+
+  function disturb(x, y, owner) {
+    const now = performance.now();
+    typing.set(owner, { x, y, t: now });
+    const crowd = crowdAt(x, y, now);
+    if (crowd.length >= 2) charge(x, y, crowd, now);
+    // more humans typing here: the dying reaches further
+    const f = Math.min(CROWD_MAX, 1 + CROWD_GROW * (crowd.length - 1));
+    const RX = Math.round(DECAY_RX * f), RY = Math.round(DECAY_RY * f);
+    // a window around the keystroke: the writer's own letters are the seeds (distance 0),
+    // then a two-pass chamfer spreads the (elliptic) distance to every cell of the window
+    const W = 2 * (AREA_X + RX) + 1, H = 2 * (AREA_Y + RY) + 1;
+    const x0 = x - AREA_X - RX, y0 = y - AREA_Y - RY;
+    const ax = 1 / (RX + 1), ay = 1 / (RY + 1), ad = Math.hypot(ax, ay);
+    const dist = new Float32Array(W * H).fill(9);
+    let seeds = 0;
+    for (let dy = -AREA_Y; dy <= AREA_Y; dy++) for (let dx = -AREA_X; dx <= AREA_X; dx++) {
+      const v = cells.get(keyOf(x + dx, y + dy));
+      if (v && v.o === owner) { dist[(dy + AREA_Y + RY) * W + dx + AREA_X + RX] = 0; seeds++; }
+    }
+    if (!seeds) return;
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      const k = j * W + i; let d = dist[k];
+      if (i > 0) d = Math.min(d, dist[k - 1] + ax);
+      if (j > 0) {
+        d = Math.min(d, dist[k - W] + ay);
+        if (i > 0) d = Math.min(d, dist[k - W - 1] + ad);
+        if (i < W - 1) d = Math.min(d, dist[k - W + 1] + ad);
+      }
+      dist[k] = d;
+    }
+    for (let j = H - 1; j >= 0; j--) for (let i = W - 1; i >= 0; i--) {
+      const k = j * W + i; let d = dist[k];
+      if (i < W - 1) d = Math.min(d, dist[k + 1] + ax);
+      if (j < H - 1) {
+        d = Math.min(d, dist[k + W] + ay);
+        if (i < W - 1) d = Math.min(d, dist[k + W + 1] + ad);
+        if (i > 0) d = Math.min(d, dist[k + W - 1] + ad);
+      }
+      dist[k] = d;
+    }
+    // every machine letter along the territory's edge, with how close it is to the nearest human letter
+    const near = new Map();
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      const f = 1 - dist[j * W + i];
+      if (f <= 0) continue;
+      const key = keyOf(x0 + i, y0 + j);
+      const v = cells.get(key);
+      if (v && !isHuman(v) && !dying.has(key)) near.set(key, f);
+    }
+    for (const [key, f] of near) {
+      const d = (decay.get(key) || 0) + DECAY_HIT * (.25 + .75 * f);
+      decay.set(key, Math.min(1, d));
+      if (d >= 1) dying.set(key, performance.now() + rand(0, 1600));
+    }
+    dirty = true;
+  }
+  function stepDecay(dt, now) {
+    const gone = {};
+    let n = 0;
+    for (const [key, d] of decay) {
+      if (dying.has(key)) continue;
+      const n = d - DECAY_HEAL * dt;
+      if (n <= 0) decay.delete(key); else decay.set(key, n);
+    }
+    for (const [key, t0] of dying) {
+      if (now < t0 + DECAY_FADE) continue;
+      // gone: every browser removes it, which is harmless if another one already did
+      dying.delete(key); decay.delete(key);
+      const v = cells.get(key);
+      if (!v || isHuman(v)) continue;
+      deathSound(key);
+      cellDel(key);
+      clearings.push({ x: key % COLS, y: (key / COLS) | 0, t: now });
+      if (clearings.length > 400) clearings.splice(0, clearings.length - 400);
+      gone[`cells/${key % COLS}_${(key / COLS) | 0}`] = null; n++;
+    }
+    if (n && db) ref('').update(gone).catch(() => {});
+    if (decay.size) dirty = true;
+  }
+  // a colour drained toward grey
+  const greyCache = new Map();
+  const greyed = (k, d) => {
+    const q = Math.round(d * 20), id = k + q;
+    let g = greyCache.get(id);
+    if (!g) { g = greyRaw(k, q / 20); if (greyCache.size > 4000) greyCache.clear(); greyCache.set(id, g); }
+    return g;
+  };
+  const greyRaw = (k, d) => {
+    const c = [1, 3, 5].map(j => parseInt(k.slice(j, j + 2), 16)), g = (c[0] + c[1] + c[2]) / 3, a = Math.min(1, d * 1.3);
+    const to = PAL.decayTo === null ? g * .6 : PAL.decayTo;
+    return `rgb(${c.map(v => Math.round(v + (to - v) * a)).join(',')})`;
+  };
+
+  // ---- Camera and canvas. The camera moves freely; its position is kept inside one copy of the
+  //      world and the world is drawn as many times as needed to fill the screen.
+  const cvs = $('map'), ctx = cvs.getContext('2d');
+  let vw = 0, vh = 0, dpr = 1, dirty = true;
+  const cam = { x: 0, y: 0, z: ZSTART };
+  function resize() {
+    dpr = Math.min(2, devicePixelRatio || 1);
+    vw = innerWidth; vh = innerHeight;
+    cvs.width = Math.round(vw * dpr); cvs.height = Math.round(vh * dpr);
+    cam.z = clamp(cam.z, ZMIN, ZMAX);
+    wrapCam(); dirty = true;
+  }
+  function wrapCam() { cam.x = mod(cam.x, WORLD_W); cam.y = mod(cam.y, WORLD_H); }
+  function zoomAt(sx, sy, z) {
+    z = clamp(z, ZMIN, ZMAX);
+    const wx = cam.x + sx / cam.z, wy = cam.y + sy / cam.z;
+    cam.z = z; cam.x = wx - sx / z; cam.y = wy - sy / z;
+    wrapCam(); dirty = true;
+  }
+  function centerOn(cx, cy, z = cam.z) {
+    cam.z = clamp(z, ZMIN, ZMAX);
+    cam.x = cx * CW - vw / cam.z / 2; cam.y = cy * CH - vh / cam.z / 2;
+    wrapCam(); dirty = true;
+  }
+  // screen point -> cell, unwrapped (callers wrap it when they store it)
+  const cellAt = (sx, sy) => ({ x: Math.floor((cam.x + sx / cam.z) / CW), y: Math.floor((cam.y + sy / cam.z) / CH) });
+  // cell -> screen, using the copy of that cell nearest to the middle of the screen
+  const toScreen = (cx, cy) => {
+    let wx = cx * CW, wy = cy * CH;
+    wx += Math.round((cam.x + vw / cam.z / 2 - wx) / WORLD_W) * WORLD_W;
+    wy += Math.round((cam.y + vh / cam.z / 2 - wy) / WORLD_H) * WORLD_H;
+    return { x: (wx - cam.x) * cam.z, y: (wy - cam.y) * cam.z };
+  };
+  addEventListener('resize', resize);
+  resize();
+  centerOn(COLS / 2, ROWS / 2, ZSTART);
+
+  // glyphs that machine letters keep turning into
+  const GLYPHS = 'ŗāçĕėęǰŷžŝĵĩõũĉǧķļņñœăųįūåǩ$?:;<>/\\|#%&@*+=~';
+
+  // ---- Drawing
+  let caret = { x: COLS >> 1, y: ROWS >> 1, lineX: COLS >> 1 }, focused = false, sel = null, blink = 0;
+  let reveal = null, revealEnd = 0, revealDrawn = 0;   // key -> when a letter appears, on arrival (filled lazily)
+  let intro = true, rv = null;       // rv: where and when the reveal started
+  // when the land of a cell comes up out of the sea, on arrival: later the further from the answer
+  function landAt(x, y) {
+    if (!rv) return 0;
+    const dx = mod(x - rv.x + COLS / 2, COLS) - COLS / 2, dy = mod(y - rv.y + ROWS / 2, ROWS) - ROWS / 2;
+    return rv.t0 + Math.hypot(dx / 1.6, dy * 1.4) * 75 + hash(keyOf(x, y), 3) * 500;
+  }
+  // when a letter (anyone's but mine) is typed in, on arrival: each run of text starts just after its
+  // land has come up, then its letters follow one after the other, like someone typing
+  function textAt(x, y) {
+    const key = keyOf(x, y);
+    let at = reveal.get(key);
+    if (at !== undefined) return at;
+    let sx = x, gaps = 0;
+    for (let i = 1; i < 120 && gaps < 2; i++) {
+      const v = cells.get(keyOf(x - i, y));
+      if (v && v.o !== me.id) { sx = x - i; gaps = 0; } else gaps++;
+    }
+    const sk = keyOf(sx, y);
+    at = Math.max(landAt(sx, y) + 150 + hash(sk, 5) * 400 + (x - sx) * 45 + hash(key, 6) * 20, landAt(x, y) + 60);
+    reveal.set(key, at);
+    return at;
+  }
+  // how much of a message shows (0..1), from its own fixed number against the share I see of its side.
+  // A message: a run of one writer's letters on a line (single spaces included), joined with the
+  // lines just above it by the same writer, so a whole post comes and goes at once.
+  function messageSeen(x, y, o, share, runs) {
+    const seenOf = h => clamp((share - h) / .05, 0, 1);
+    // a machine's message is one of its pieces, which keeps its number while its letters decay (so a
+    // hidden message stays hidden as it dies); the first inhabitants are one message each
+    const list = pieceIdx.get(o);
+    if (list) for (const pc of list) if (mod(x - pc.x, COLS) <= pc.w + 1 && mod(y - pc.y, ROWS) <= pc.h) return seenOf(pc.hk);
+    if (typeof o === 'string' && o.startsWith('native')) return seenOf(strHash(o));
+    const same = (cx, cy) => { const v = cells.get(keyOf(cx, cy)); return v && v.o === o; };
+    const startOf = (cx, cy) => {
+      for (let i = 0; i < 80; i++) {
+        if (same(cx - 1, cy)) cx--; else if (same(cx - 2, cy)) cx -= 2; else break;
+      }
+      return cx;
+    };
+    let sx = startOf(x, y), sy = y;
+    for (let up = 0; up < 8; up++) {
+      let found = -1;
+      for (let d = -2; d <= 4 && found < 0; d++) if (same(sx + d, sy - 1)) found = sx + d;
+      if (found < 0) break;
+      sx = startOf(found, sy - 1); sy--;
+    }
+    const k = keyOf(sx, sy);
+    let h = runs.get(k);
+    if (h === undefined) { h = hash(k, 11); runs.set(k, h); }
+    return seenOf(h);
+  }
+  const isMine = key => { const v = cells.get(key); return !!v && (v.o === me.id || !!v.l); };
+  // can I see the message this letter belongs to? (sounds of hidden messages are not heard either)
+  function seenHere(key, o) {
+    if (!o || o === me.id || o === 'reveal' || typeof o !== 'string') return true;
+    const x = key % COLS, y = (key / COLS) | 0;
+    const hum = !machineIds.has(o) && !o.startsWith('native');
+    return messageSeen(x, y, o, hum ? humanSeen() : machineSeen(), new Map()) > 0;
+  }
+  function render() {
+    const z = cam.z, now = performance.now();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    if (intro) { drawIntro(z); return; }
+
+    // no terrain drawn (v2): only the ground colour under the text
+    ctx.fillStyle = PAL.bg; ctx.fillRect(0, 0, vw, vh);
+
+    // written cells: a black backing first, like the labels on an old map, then the letters
+    const x0 = Math.floor(cam.x / CW) - 1, y0 = Math.floor(cam.y / CH) - 1;
+    const x1 = Math.ceil((cam.x + vw / z) / CW) + 1, y1 = Math.ceil((cam.y + vh / z) / CH) + 1;
+    const visible = [], fresh = [], seen = [];
+    const hSeen = humanSeen(), mSeen = machineSeen(), runs = new Map();
+    const leanC = clamp(lean, 0, 1), warm = linkWarm.size > 0;
+    // leaning towards the machines, human text slowly takes on their look: their grey, and their glitches
+    const leanM = clamp(-lean, 0, 1), machineCol = PAL.machine;
+    let runO = null, runX = -9, runY = -9, runA = 1;
+    if (z >= .2) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const v = cells.get(keyOf(x, y));
+      if (!v) continue;
+      const hum = isHuman(v);
+      // the pharmakon: only part of each side's messages shows, more of the side I lean to. Whole
+      // lines of a message come and go together; my own text always shows.
+      let va = 1;
+      if (v.o !== me.id) {
+        if (v.o !== runO || y !== runY || x - runX > 2) runA = messageSeen(x, y, v.o, hum ? hSeen : mSeen, runs);
+        runO = v.o; runX = x; runY = y; va = runA;
+        if (va <= 0) continue;
+      }
+      // on arrival, the machine text around the first answer writes itself in, letter by letter
+      if (reveal && v.o !== me.id) {
+        const at = textAt(x, y);
+        if (now < at) continue;
+        if (at > revealDrawn && fresh.length < 40) fresh.push(keyOf(x, y));
+      }
+      // colour: human letters warm up with my lean, with a link nearby, or for good if written while linked;
+      // machine letters stay black and white
+      let col = hum ? humanColour(v.k, Math.max(leanC, v.l ? 1 : 0, warm ? warmAt(x, y) : 0)) : machineCol || greyOf(v.k);
+      if (hum && leanM > 0 && v.o !== me.id && !v.l) col = mixHex(col, machineCol || greyOf(v.k), leanM);
+      visible.push(x, y, v.c, col, hum ? 1 : 0);
+      seen.push(va);
+    }
+    // a couple of the letters that just appeared click as they are typed
+    if (reveal) {
+      for (let i = 0; i < 2 && fresh.length; i++) keySound(fresh.splice((Math.random() * fresh.length) | 0, 1)[0], 'reveal', false);
+      revealDrawn = now;
+    }
+    const cw = CW * z, ch = CH * z;
+    const far = z < ZBLUR - .05;   // stepped all the way back: every text is only marks
+    // how far a dying letter has faded (1 = still there)
+    const fadeOf = key => { const t0 = dying.get(key); return t0 === undefined || now < t0 ? 1 : 1 - clamp((now - t0) / DECAY_FADE, 0, 1); };
+    for (let i = 0; i < visible.length; i += 5) {
+      const x = visible[i], y = visible[i + 1];
+      // a single space between two letters keeps the backing, so a sentence reads as one label
+      const gap = !cells.has(keyOf(x + 1, y)) && cells.has(keyOf(x + 2, y)) ? 2 : 1;
+      ctx.globalAlpha = .86 * (dying.size ? fadeOf(keyOf(x, y)) : 1) * seen[i / 5];
+      ctx.fillStyle = PAL.back;
+      ctx.fillRect((x * CW - cam.x) * z, (y * CH - cam.y) * z, cw * gap + .6, ch + .6);
+    }
+    ctx.font = `${FONT_PX * z}px ${FONT_MONO}`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const tick = now / 380, bo = .35 * z;   // bo: letters drawn twice, a hair apart, a little bolder
+    const ft = (t, x, y) => { ctx.fillText(t, x, y); ctx.fillText(t, x + bo, y); };
+    for (let i = 0; i < visible.length; i += 5) {
+      const x = visible[i], y = visible[i + 1], key = keyOf(x, y), h = hash(key, 1);
+      let sx = (x * CW - cam.x) * z, sy = (y * CH - cam.y) * z;
+      const human = visible[i + 4], d = human ? 0 : decay.get(key) || 0, fade = (d ? fadeOf(key) : 1) * seen[i / 5];
+      ctx.fillStyle = d ? greyed(visible[i + 3], d) : visible[i + 3];
+      if (d) {
+        // shaken: the letter trembles more the closer it is to dying
+        sx += (hash(key, Math.floor(now / 70)) - .5) * d * 5 * z;
+        sy += (hash(key + 7, Math.floor(now / 70)) - .5) * d * 3 * z;
+      }
+      // machine text is calm: only a few letters glitch for a moment, and more of them the more
+      // the humans around type (decay)
+      const bug = !human && (h < d * BUG_SPREAD || hash(key, Math.floor(now / 700 + h * 7)) < CALM_BUG);
+      if (far) {
+        // further out, only small marks; the glitching ones shuffle about, like ants
+        const g = bug ? hash(key, Math.floor(tick + h * 9)) : h;
+        ctx.globalAlpha = .75 * fade;
+        ctx.fillRect(sx + cw * (.1 + g * .25), sy + ch * (.3 + (g * 7 % 1) * .25), cw * (.35 + h * .4), ch * .28);
+        continue;
+      }
+      // human text is always clear
+      // (leaning towards the machines, human letters glitch like theirs; mine and those written linked never do)
+      if (human && !(leanM > 0 && hash(key, Math.floor(now / 700 + h * 7)) < CALM_BUG * leanM && !isMine(key))) { ctx.globalAlpha = fade; ft(visible[i + 2], sx + cw / 2, sy + ch / 2 + FONT_DY * z); continue; }
+      // machine text: calm and readable, except the glitching letters, which keep turning into
+      // other glyphs, faster as they decay
+      ctx.globalAlpha = fade;
+      if (!bug) { ft(visible[i + 2], sx + cw / 2, sy + ch / 2 + FONT_DY * z); continue; }
+      const g = hash(key, Math.floor(tick * (1 + d * 4) + h * 9));
+      ctx.globalAlpha = (.75 - d * .3) * fade;
+      ft(GLYPHS[(g * GLYPHS.length) | 0], sx + cw / 2, sy + ch / 2 + FONT_DY * z);
+    }
+    ctx.globalAlpha = 1;
+
+    // selection
+    if (sel) {
+      const { x: px, y: py } = toScreen(Math.min(sel.x0, sel.x1), Math.min(sel.y0, sel.y1));
+      const w = (Math.abs(sel.x1 - sel.x0) + 1) * cw, h = (Math.abs(sel.y1 - sel.y0) + 1) * ch;
+      ctx.fillStyle = PAL.sel; ctx.fillRect(px, py, w, h);
+      ctx.setLineDash([6, 4]); ctx.strokeStyle = PAL.selLine; ctx.lineWidth = 1.5; ctx.strokeRect(px + .5, py + .5, w, h); ctx.setLineDash([]);
+    }
+
+
+    // the others' cursors, people and machines: they give no light, and only show where I can see
+    if (z >= .4) for (const [id, c] of cursors) drawCursor(c.x, c.y, c.k, true, 1, false, linkedIds.has(id));
+
+    // black, except around the cursors; what comes after shows on top of it everywhere
+    if (!devNoFade) drawDarkness(z, now);
+
+    // two humans close to each other: a line of pixels between them, the same pixels as the coasts,
+    // shading from one colour to the other, with a white pulse running along it
+    findLinks();
+    const P = 4;   // world px per pixel of the line, like the terrain
+    for (const l of links) {
+      const ax = Math.round((l.a.x * CW + CW / 2) / P), ay = Math.round((l.a.y * CH + CH / 2) / P);
+      const bx = ax + Math.round(wdelta(l.b.x - l.a.x, COLS) * CW / P), by = ay + Math.round(wdelta(l.b.y - l.a.y, ROWS) * CH / P);
+      const n = Math.max(Math.abs(bx - ax), Math.abs(by - ay));
+      const ka = [1, 3, 5].map(j => parseInt(l.a.k.slice(j, j + 2), 16)), kb = [1, 3, 5].map(j => parseInt(l.b.k.slice(j, j + 2), 16));
+      const o = toScreen(ax * P / CW, ay * P / CH), ps = Math.max(1, P * z);
+      for (let i = 0; i <= n; i++) {
+        const px = ax + Math.round((bx - ax) * i / n), py = ay + Math.round((by - ay) * i / n), u = n ? i / n : 0;
+        const pulse = mod(i - now / (40 - 25 * l.charge), 28 - 20 * l.charge) < 3;
+        ctx.fillStyle = pulse ? PAL.pulse : PAL.link || `rgb(${ka.map((v, j) => Math.round(v + (kb[j] - v) * u)).join(',')})`;
+        ctx.fillRect(Math.floor(o.x + (px - ax) * ps), Math.floor(o.y + (py - ay) * ps), Math.ceil(ps), Math.ceil(ps));
+      }
+    }
+
+
+    // cursors: everyone looks the same, the machines too. Hidden when zoomed far out.
+    if (z >= .4) {
+      if (live) {
+        // my cursor is my ink: it empties as I write, and flashes when there is none left
+        const t = performance.now(), flash = t - inkEmptyAt < 450 && Math.floor((t - inkEmptyAt) / 110) % 2 === 0;
+        drawSuggestion();
+        drawCursor(caret.x, caret.y, me.color, !focused || blink === 0, inkFree ? 1 : ink / INK_MAX, flash, inkFree);
+      }
+    }
+    placeTextarea();
+  }
+  // sight: the ground colour laid over the whole scene, with a hole in the middle of the screen that lets the map through,
+  // fully close to it, fading towards the edge. The hole is made of square pixels on the world's grid,
+  // LIGHT_PX wide, so it sits on the map like the coasts do.
+  const nightC = document.createElement('canvas'), nctx = nightC.getContext('2d');
+  const maskC = document.createElement('canvas'), mctx = maskC.getContext('2d');
+  function drawDarkness(z, now) {
+    // the light: one value per light pixel on screen (plus one around), the brightest wins
+    const ox = Math.floor(cam.x / LIGHT_PX), oy = Math.floor(cam.y / LIGHT_PX);
+    const w = Math.ceil(vw / z / LIGHT_PX) + 2, h = Math.ceil(vh / z / LIGHT_PX) + 2;
+    if (maskC.width !== w || maskC.height !== h) { maskC.width = w; maskC.height = h; }
+    const m = mctx.createImageData(w, h), md = m.data, Rp = LIGHT_R / LIGHT_PX;
+    const WP = WORLD_W / LIGHT_PX, HP = WORLD_H / LIGHT_PX;
+    const light = (cx, cy) => {
+      // centre in light pixels, relative to the mask, and every copy of the world on screen
+      const lx = mod(((cx + .5) * CW) / LIGHT_PX - ox, WP), ly = mod(((cy + .5) * CH) / LIGHT_PX - oy, HP);
+      for (let X = lx - WP; X - Rp < w; X += WP) for (let Y = ly - HP; Y - Rp < h; Y += HP) {
+        if (X + Rp < 0 || Y + Rp < 0) continue;
+        const i0 = Math.max(0, Math.floor(X - Rp)), i1 = Math.min(w - 1, Math.ceil(X + Rp));
+        const j0 = Math.max(0, Math.floor(Y - Rp)), j1 = Math.min(h - 1, Math.ceil(Y + Rp));
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+          const d = Math.hypot(i + .5 - X, j + .5 - Y) / Rp;
+          if (d >= 1) continue;
+          const a = d < LIGHT_FULL ? 1 : 1 - (d - LIGHT_FULL) / (1 - LIGHT_FULL);
+          const o = (j * w + i) * 4 + 3, v = Math.round(a * 255);
+          if (v > md[o]) md[o] = v;
+        }
+      }
+    };
+    // centred on the screen (it follows the camera, not the cursor)
+    light((cam.x + vw / 2 / z) / CW - .5, (cam.y + vh / 2 / z) / CH - .5);
+    mctx.putImageData(m, 0, 0);
+
+    // the night, the size of the screen, with the light taken out of it
+    const W = Math.round(vw * dpr), H = Math.round(vh * dpr);
+    if (nightC.width !== W || nightC.height !== H) { nightC.width = W; nightC.height = H; }
+    nctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    nctx.imageSmoothingEnabled = false;
+    nctx.globalCompositeOperation = 'source-over';
+    nctx.fillStyle = PAL.bg; nctx.fillRect(0, 0, vw, vh);
+    nctx.globalCompositeOperation = 'destination-out';
+    const s = LIGHT_PX * z;
+    nctx.drawImage(maskC, (ox * LIGHT_PX - cam.x) * z, (oy * LIGHT_PX - cam.y) * z, w * s, h * s);
+    nctx.globalCompositeOperation = 'source-over';
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(nightC, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  // a cursor: a plain box in the writer's colour. level: how full it is, from the bottom (my cursor is
+  // my ink); flash: filled, when I try to write without ink; colourful: linked to another human.
+  function drawCursor(x, y, k, solid, level = 1, flash = false, colourful = false) {
+    const p = toScreen(x, y), cw = CW * cam.z, ch = CH * cam.z;
+    k = colourful ? (LIGHT ? vivid(k) : k) : PAL.cursor || k;
+    // the empty part is dark grey, so the level reads on the black
+    if (level < 1) { ctx.fillStyle = PAL.cursorEmpty; ctx.globalAlpha = 1; ctx.fillRect(p.x, p.y, cw, ch); }
+    ctx.fillStyle = flash ? PAL.flash : k; ctx.globalAlpha = flash ? 1 : level < 1 ? (solid ? 1 : .75) : solid ? .8 : .5;
+    if (flash) ctx.fillRect(p.x, p.y, cw, ch);
+    else if (level > 0) ctx.fillRect(p.x, p.y + ch * (1 - level), cw, ch * level);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = k; ctx.lineWidth = 2; ctx.strokeRect(p.x - 1, p.y - 1, cw + 2, ch + 2);
+  }
+
+  // ---- Ink. My cursor itself, emptied from the top by every letter I write. It refills slowly on
+  //      its own (kept between visits), or quickly by accepting the autocomplete: grey words that come
+  //      after the cursor as I write, like a code copilot. Tab writes them, for free, and gives ink back.
+  let ink = INK_MAX, inkEmptyAt = -1e9, sug = null, typedAt = 0, sugOn = false;
+  {
+    const saved = JSON.parse(localStorage.getItem('cg2-ink') || 'null');
+    if (saved && isFinite(saved.ink) && isFinite(saved.t)) ink = clamp(saved.ink + Math.max(0, Date.now() - saved.t) / 1000 * INK_REGEN, 0, INK_MAX);
+  }
+  // lean: -1 machine … 0 in between … +1 human, kept between visits like the ink
+  let lean = clamp(+localStorage.getItem('cg2-lean') || 0, -1, 1);
+  const saveInk = () => { try { localStorage.setItem('cg2-ink', JSON.stringify({ ink, t: Date.now() })); localStorage.setItem('cg2-lean', String(lean)); } catch (e) {} };
+  // the share of human and of machine messages I can see, for my lean
+  // on the machine side the human messages do not go away: they stay, but look just like the machines' (see render)
+  const humanSeen = () => lean >= 0 ? SEE_BASE + (1 - SEE_BASE) * lean : SEE_BASE;
+  const machineSeen = () => lean <= 0 ? SEE_BASE + (1 - SEE_BASE) * -lean : SEE_BASE * (1 - lean);
+  // linked to another human nearby: my ink does not run out (set by findLinks)
+  let inkFree = false, devInfinite = false, devNoFade = false;
+  addEventListener('pagehide', saveInk);
+  // what the autocomplete offers: the smooth, empty phrases a machine would finish your sentence with
+  const SUGGESTIONS = [
+    'and that is what really matters', 'at the end of the day', 'you need right now', 'it is what it is',
+    'thanks for sharing', 'so true', 'highly recommend', 'in today\'s fast-paced world', 'let that sink in',
+    'this changed everything', 'more than ever', 'and honestly that is okay', 'like and share if you agree',
+    'is a journey, not a destination', 'we should all be grateful', 'the future is now', 'never give up on your dreams',
+    'on a whole new level', 'and so much more', 'best day ever', 'for the best experience', 'you will not believe what happens next',
+    'nobody talks about this', 'is more than a trend', 'and the rest is history', 'because you deserve it',
+  ];
+  const WORDS = [...new Set(('the and you that this with have what your about there people really think because something ' +
+    'everything nothing always never maybe today tomorrow together remember beautiful amazing important different ' +
+    'human machine world words write writing someone somewhere here where when who why how love life time place ' +
+    'island sea land text ' + SUGGESTIONS.join(' ')).toLowerCase().split(/[^a-z']+/).filter(w => w.length > 1))];
+  function makeSuggestion() {
+    // the word being typed, just left of the cursor: finish it first, as a phone keyboard would
+    let part = '';
+    for (let i = 1; i < 24; i++) {
+      const v = cells.get(keyOf(caret.x - i, caret.y));
+      if (!v || !/[a-z']/i.test(v.c)) break;
+      part = v.c + part;
+    }
+    const phrase = pick(SUGGESTIONS);
+    if (!part) return phrase;
+    const low = part.toLowerCase(), fits = WORDS.filter(w => w.length > low.length && w.startsWith(low));
+    return (fits.length ? pick(fits).slice(low.length) : '') + ' ' + phrase;
+  }
+  // the suggestion shown now: it comes as I write, a moment after a keystroke, and stays while I type
+  // what it says; moving the cursor elsewhere puts it away until I write again
+  function shownSuggestion() {
+    if (!live || !focused || !sugOn) return '';
+    if (sug === null) sug = makeSuggestion();
+    return sug;
+  }
+  function stepSuggestion(t) {
+    if (!sugOn && typedAt && t - typedAt >= SUGGEST_DELAY && live && focused) { sugOn = true; dirty = true; }
+  }
+  function acceptSuggestion() {
+    const s = shownSuggestion();
+    if (!s) return false;
+    for (const ch of s) { put(caret.x, caret.y, ch, me.id, me.color, undefined, true); setCaret(caret.x + 1, caret.y, true, true); }
+    const n = [...s].filter(c => !/\s/.test(c)).length;
+    ink = Math.min(INK_MAX, ink + n * INK_PER_TAB);
+    lean = Math.max(-1, lean - n * LEAN_AUTO);
+    sug = null; sugOn = false; typedAt = performance.now(); saveInk(); dirty = true;   // the next one comes after a pause
+    return true;
+  }
+  function drawSuggestion() {
+    const p = toScreen(caret.x, caret.y), z = cam.z, cw = CW * z, ch = CH * z;
+    // the suggestion, in pale grey after the cursor, with a small "tab" at its end
+    const s = shownSuggestion();
+    if (s) {
+      const a = .85;
+      ctx.font = `${FONT_PX * z}px ${FONT_MONO}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      [...s].forEach((c, i) => {
+        if (/\s/.test(c)) return;
+        ctx.globalAlpha = .92; ctx.fillStyle = PAL.sugBox; ctx.fillRect(p.x + i * cw, p.y, cw + .6, ch + .6);   // grey boxes: covers what is under it, unlike real text
+        ctx.globalAlpha = a; ctx.fillStyle = PAL.sugText; ctx.fillText(c, p.x + i * cw + cw / 2, p.y + ch / 2);
+      });
+      ctx.font = `${12 * Math.max(z, .9)}px ${FONT_MONO}`; ctx.textAlign = 'left';
+      const tx = p.x + [...s].length * cw + 5, tw = ctx.measureText('tab').width + 6;
+      ctx.globalAlpha = .6 * a; ctx.fillStyle = PAL.tabBox; ctx.fillRect(tx, p.y + ch / 2 - 7, tw, 14);
+      ctx.globalAlpha = a; ctx.fillStyle = PAL.tabText; ctx.fillText('tab', tx + 3, p.y + ch / 2);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // ---- Writing
+  const ta = $('ta');
+  let live = false;
+  function placeTextarea() {
+    const p = toScreen(caret.x, caret.y);
+    ta.style.transform = `translate(${clamp(p.x, 0, vw - 4)}px, ${clamp(p.y, 0, vh - 24)}px)`;
+  }
+  function setCaret(x, y, keepLine, keepSuggestion) {
+    caret.x = mod(x, COLS); caret.y = mod(y, ROWS);
+    if (!keepLine) caret.lineX = caret.x;
+    if (!keepSuggestion) { sug = null; sugOn = false; typedAt = 0; }   // somewhere else: no suggestion until I write again
+    sendCursor(); keepInView(); dirty = true;
+  }
+  function keepInView() {
+    const p = toScreen(caret.x, caret.y), m = 60;
+    let moved = false;
+    if (p.x < m) { cam.x -= (m - p.x) / cam.z; moved = true; }
+    if (p.x > vw - m) { cam.x += (p.x - vw + m) / cam.z; moved = true; }
+    if (p.y < m + 40) { cam.y -= (m + 40 - p.y) / cam.z; moved = true; }
+    if (p.y > vh - m - 40) { cam.y += (p.y - vh + m + 40) / cam.z; moved = true; }
+    if (moved) wrapCam();
+  }
+  // write one cell; null erases. Owner and colour are mine unless a machine is writing.
+  // quiet: autocompleted letters, which do not shake the machine text around them
+  function put(x, y, ch, owner = me.id, k = me.color, under, quiet) {
+    x = mod(x, COLS); y = mod(y, ROWS);
+    const key = y * COLS + x;
+    if (ch === null || (/\s/.test(ch) && !under)) {
+      if (!cells.has(key)) return;
+      cellDel(key); keySound(key, owner, true);
+      if (db) ref(`cells/${x}_${y}`).remove().catch(() => {});
+    } else {
+      const v = { c: /\s/.test(ch) ? ' ' : ch, k, o: owner };
+      if (under) v.u = under;
+      if (owner === me.id && inkFree) v.l = 1;   // written while linked to another human: in colour, for good
+      cellSet(key, v); keySound(key, owner, false);
+      if (db) ref(`cells/${x}_${y}`).set(v).catch(() => {});
+      if (owner === me.id && !quiet) disturb(x, y, owner);
+    }
+    dirty = true;
+  }
+  // every change to the text also moves the land
+  function cellSet(key, v) {
+    const old = cells.get(key), x = key % COLS, y = (key / COLS) | 0;
+    if (!old) mass(x, y, 1);
+    cells.set(key, v);
+    // new content here: whatever was decaying in this cell is gone
+    decay.delete(key); dying.delete(key);
+    dirty = true;
+  }
+  function cellDel(key) {
+    const old = cells.get(key);
+    if (!old) return;
+    const x = key % COLS, y = (key / COLS) | 0;
+    cells.delete(key); mass(x, y, -1);
+    decay.delete(key); dying.delete(key);
+    dirty = true;
+  }
+  function eraseSelection() {
+    const ax = Math.min(sel.x0, sel.x1), bx = Math.max(sel.x0, sel.x1), ay = Math.min(sel.y0, sel.y1), by = Math.max(sel.y0, sel.y1);
+    const updates = {};
+    for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) {
+      const key = keyOf(x, y);
+      if (cells.has(key)) { cellDel(key); updates[`cells/${key % COLS}_${(key / COLS) | 0}`] = null; }
+    }
+    if (db && Object.keys(updates).length) ref('').update(updates).catch(() => {});
+    sel = null; dirty = true;
+  }
+  function typeChar(ch) {
+    // a letter costs ink (a space does not); without ink nothing is written and the cursor flashes
+    if (!/\s/.test(ch)) {
+      if (!inkFree) {
+        if (ink < 1) { inkEmptyAt = typedAt = performance.now(); dirty = true; return false; }
+        ink -= 1;
+      }
+      lean = Math.min(1, lean + LEAN_HAND);
+    }
+    // typing what the suggestion says keeps the rest of it
+    const same = sug && sug[0] && sug[0].toLowerCase() === ch.toLowerCase();
+    put(caret.x, caret.y, ch); setCaret(caret.x + 1, caret.y, true, same);
+    if (same) sug = sug.slice(1);
+    else typedAt = performance.now();
+    return true;
+  }
+  function backspace() {
+    if (sel) { eraseSelection(); return; }
+    setCaret(caret.x - 1, caret.y, true); put(caret.x, caret.y, null);
+    typedAt = performance.now();
+  }
+  ta.addEventListener('keydown', e => {
+    if (e.isComposing || e.metaKey || e.ctrlKey) return;
+    let handled = true;
+    switch (e.key) {
+      case 'ArrowLeft': setCaret(caret.x - 1, caret.y, true); break;
+      case 'ArrowRight': setCaret(caret.x + 1, caret.y, true); break;
+      case 'ArrowUp': setCaret(caret.x, caret.y - 1, true); break;
+      case 'ArrowDown': setCaret(caret.x, caret.y + 1, true); break;
+      case 'Enter': setCaret(caret.lineX, caret.y + 1, true); break;
+      case 'Backspace': backspace(); break;
+      case 'Delete': if (sel) eraseSelection(); else put(caret.x, caret.y, null); break;
+      case 'Tab': if (!acceptSuggestion()) setCaret(caret.x + 4, caret.y, true); break;
+      case 'Escape': sel = null; ta.blur(); dirty = true; break;
+      default: handled = false;
+    }
+    if (handled) e.preventDefault();
+  });
+  ta.addEventListener('beforeinput', e => { if (e.inputType === 'deleteContentBackward') { e.preventDefault(); backspace(); } });
+  ta.addEventListener('input', () => {
+    const v = [...ta.value].slice(0, 400); ta.value = '';
+    for (const ch of v) { if (ch === '\n' || ch === '\r') setCaret(caret.lineX, caret.y + 1, true); else if (!typeChar(ch)) break; }
+  });
+  ta.addEventListener('focus', () => { focused = true; dirty = true; });
+  ta.addEventListener('blur', () => { focused = false; dirty = true; });
+
+  // ---- Pointer: drag pans, shift-drag selects, pinch zooms, a click writes
+  const ptrs = new Map();
+  let drag = null, pinch = null;
+  cvs.addEventListener('pointerdown', e => {
+    if (!live) return;
+    cvs.setPointerCapture(e.pointerId);
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: cam.z }; drag = null; return;
+    }
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false, sel: e.shiftKey };
+    if (drag.sel) { const c = cellAt(e.clientX, e.clientY); sel = { x0: c.x, y0: c.y, x1: c.x, y1: c.y }; dirty = true; }
+  });
+  cvs.addEventListener('pointermove', e => {
+    if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && ptrs.size >= 2) {
+      const [a, b] = [...ptrs.values()];
+      zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d);
+      return;
+    }
+    if (drag && drag.id === e.pointerId) {
+      if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 5) drag.moved = true;
+      if (drag.sel) { const c = cellAt(e.clientX, e.clientY); sel.x1 = c.x; sel.y1 = c.y; dirty = true; }
+      else if (drag.moved) {
+        cam.x -= (e.clientX - drag.x) / cam.z; cam.y -= (e.clientY - drag.y) / cam.z;
+        wrapCam(); dirty = true; cvs.style.cursor = 'grabbing';
+      }
+      drag.x = e.clientX; drag.y = e.clientY;
+      return;
+    }
+  });
+  function endPointer(e) {
+    ptrs.delete(e.pointerId);
+    if (pinch) { if (ptrs.size < 2) pinch = null; drag = null; return; }
+    const d = drag; drag = null;
+    cvs.style.cursor = 'text';
+    if (!d || d.id !== e.pointerId || e.type !== 'pointerup') return;
+    if (d.sel) { setCaret(Math.min(sel.x0, sel.x1), Math.min(sel.y0, sel.y1)); ta.focus({ preventScroll: true }); return; }
+    if (d.moved) return;
+    sel = null;
+    const c = cellAt(e.clientX, e.clientY);
+    setCaret(c.x, c.y);
+    ta.focus({ preventScroll: true });
+  }
+  cvs.addEventListener('pointerup', endPointer);
+  cvs.addEventListener('pointercancel', endPointer);
+  cvs.addEventListener('wheel', e => {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) zoomAt(e.clientX, e.clientY, cam.z * Math.exp(-e.deltaY * .01));
+    else { cam.x += e.deltaX / cam.z; cam.y += e.deltaY / cam.z; wrapCam(); dirty = true; }
+  }, { passive: false });
+  $('zin').addEventListener('click', () => zoomAt(vw / 2, vh / 2, cam.z * 1.5));
+  $('zout').addEventListener('click', () => zoomAt(vw / 2, vh / 2, cam.z / 1.5));
+  // the "?" opens the about text; a click outside the text (or Escape) closes it
+  const about = $('about'), infoBtn = $('infoBtn');
+  function showAbout(on) {
+    about.hidden = !on; infoBtn.setAttribute('aria-expanded', String(on));
+    if (!on && live) ta.focus({ preventScroll: true });
+  }
+  infoBtn.addEventListener('click', () => showAbout(about.hidden));
+  about.addEventListener('pointerdown', e => { if (!e.target.closest('.box')) { e.preventDefault(); showAbout(false); } });
+  addEventListener('keydown', e => { if (e.key === 'Escape' && !about.hidden) showAbout(false); });
+
+  // ---- Toasts
+  function toast(text, kind = '') {
+    const el = document.createElement('div');
+    el.className = 'toast ' + kind; el.textContent = text;
+    $('toasts').appendChild(el);
+    setTimeout(() => el.remove(), 4300);
+  }
+
+  // ---- Sound. Every keystroke on the map clicks, wherever it comes from. Loudest at the middle of
+  //      the screen, fading toward the edges, silent once it is off screen. Each writer has a pitch.
+  let actx = null, master = null, noiseBuf = null, soundOn = false, clicks = 0;
+  function initAudio() {
+    if (actx) { actx.resume().catch(() => {}); return; }
+    try {
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+      master = actx.createGain(); master.gain.value = .9; master.connect(actx.destination);
+      noiseBuf = actx.createBuffer(1, Math.floor(actx.sampleRate * .06), actx.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3;
+    } catch (e) { actx = null; }
+  }
+  setInterval(() => { clicks = 0; }, 40);
+  const voice = id => { let h = 0; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return (h % 1000) / 1000; };
+  // a machine letter dying: a short falling tone, a little hiss, lower than a keystroke
+  let deaths = 0;
+  setInterval(() => { deaths = 0; }, 60);
+  function deathSound(key, owner) {
+    if (!actx || !soundOn || document.hidden || deaths > 2) return;
+    if (!seenHere(key, owner === undefined ? (cells.get(key) || {}).o : owner)) return;   // a hidden message dies in silence
+    const p = toScreen(key % COLS + .5, ((key / COLS) | 0) + .5);
+    const nx = (p.x - vw / 2) / (vw / 2), ny = (p.y - vh / 2) / (vh / 2);
+    if (Math.abs(nx) > 1 || Math.abs(ny) > 1) return;
+    const g = (1 - Math.min(1, Math.hypot(nx, ny) / Math.SQRT2)) ** 1.8;
+    if (g < .02) return;
+    deaths++;
+    const t = actx.currentTime, f = 520 + hash(key, 3) * 380;
+    const o = actx.createOscillator(), og = actx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * .22, t + .26);
+    og.gain.setValueAtTime(.0001, t); og.gain.exponentialRampToValueAtTime(g * .16, t + .02); og.gain.exponentialRampToValueAtTime(.0005, t + .3);
+    const src = actx.createBufferSource(); src.buffer = noiseBuf; src.playbackRate.value = .35;
+    const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 700;
+    const ng = actx.createGain(); ng.gain.setValueAtTime(g * .25, t); ng.gain.exponentialRampToValueAtTime(.0005, t + .18);
+    const pan = actx.createStereoPanner ? actx.createStereoPanner() : null;
+    const out = pan || master;
+    if (pan) { pan.pan.value = clamp(nx * .8, -1, 1); pan.connect(master); }
+    o.connect(og); og.connect(out); src.connect(lp); lp.connect(ng); ng.connect(out);
+    o.start(t); o.stop(t + .32); src.start(t); src.stop(t + .2);
+  }
+  function keySound(key, who, erase) {
+    if (!actx || !soundOn || document.hidden || clicks > 5) return;
+    if (!seenHere(key, who)) return;   // nor are the keystrokes of a hidden message heard
+    const p = toScreen(key % COLS + .5, ((key / COLS) | 0) + .5);
+    const nx = (p.x - vw / 2) / (vw / 2), ny = (p.y - vh / 2) / (vh / 2);
+    if (Math.abs(nx) > 1 || Math.abs(ny) > 1) return;
+    const g = (1 - Math.min(1, Math.hypot(nx, ny) / Math.SQRT2)) ** 1.8;
+    if (g < .015) return;
+    clicks++;
+    const t = actx.currentTime, v = voice(who);
+    const src = actx.createBufferSource(); src.buffer = noiseBuf; src.playbackRate.value = .75 + v * .7;
+    const bp = actx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = erase ? 900 + v * 600 : 1600 + v * 2600; bp.Q.value = 1.6;
+    const env = actx.createGain(); env.gain.setValueAtTime(g * (erase ? .35 : .55), t); env.gain.exponentialRampToValueAtTime(.0005, t + .05);
+    const pan = actx.createStereoPanner ? actx.createStereoPanner() : null;
+    src.connect(bp); bp.connect(env);
+    if (pan) { pan.pan.value = clamp(nx * .8, -1, 1); env.connect(pan); pan.connect(master); } else env.connect(master);
+    src.start(t); src.stop(t + .07);
+    // a soft body under the click
+    const o = actx.createOscillator(), og = actx.createGain();
+    o.frequency.value = 110 + v * 120; og.gain.setValueAtTime(g * .12, t); og.gain.exponentialRampToValueAtTime(.0005, t + .035);
+    o.connect(og); og.connect(pan || master); o.start(t); o.stop(t + .04);
+  }
+
+  // ---- Database
+  let db = null, loaded = false;
+  const ref = p => db.ref(p ? `${ROOT}/${p}` : ROOT);
+  let sendTimer = 0;
+  function sendCursor() {
+    if (!db || !live) return;
+    clearTimeout(sendTimer);
+    sendTimer = setTimeout(() => ref(`cursors/${me.id}`).set({ x: caret.x, y: caret.y, k: me.color }).catch(() => {}), 50);
+  }
+  const cleanCell = v => v && typeof v.c === 'string' && v.c ? { c: [...v.c][0], k: okColor(v.k), o: String(v.o || ''), ...(v.l ? { l: 1 } : {}) } : null;
+
+  function connect() {
+    if (typeof firebase === 'undefined') return;
+    try { db = firebase.database(firebase.initializeApp(FIREBASE_CONFIG)); } catch (e) { db = null; console.error(e); return; }
+    db.ref('.info/serverTimeOffset').on('value', s => { offset = s.val() || 0; });
+
+    const parseKey = k => { const [x, y] = k.split('_').map(Number); return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < COLS && y < ROWS ? y * COLS + x : -1; };
+    const takeCell = s => {
+      const key = parseKey(s.key), v = s.val(), nv = cleanCell(v);
+      if (key < 0 || !nv) return;
+      const u = cleanCell(v.u); if (u) nv.u = u;
+      const old = cells.get(key) || null;
+      if (old && old.c === nv.c && old.k === nv.k && old.o === nv.o) return;   // our own write, echoed back
+      if (loaded) keySound(key, nv.o, false);
+      cellSet(key, nv);
+      // someone else typing: the machine text around their keystroke is shaken too
+      if (loaded && isHuman(nv)) disturb(key % COLS, (key / COLS) | 0, nv.o);
+    };
+    const cellsRef = ref('cells');
+    cellsRef.on('child_added', takeCell);
+    cellsRef.on('child_changed', takeCell);
+    cellsRef.on('child_removed', s => {
+      const key = parseKey(s.key); if (key < 0 || !cells.has(key)) return;
+      const old = cells.get(key);
+      // a machine letter that was decaying here dies with its own sound
+      if (loaded) { if ((decay.get(key) || 0) > .5) deathSound(key, old.o); else keySound(key, old.o, true); }
+      cellDel(key);
+    });
+    cellsRef.once('value', async () => {
+      loaded = true;
+      await seedNatives();
+      if (intro && !qIn.value) startView();
+    });
+
+    const takeCursor = s => {
+      if (s.key === me.id) return;
+      const v = s.val() || {};
+      if (!Number.isFinite(v.x) || !Number.isFinite(v.y)) return;
+      cursors.set(s.key, { x: v.x | 0, y: v.y | 0, k: okColor(v.k) });
+      dirty = true;
+    };
+    const curRef = ref('cursors');
+    curRef.on('child_added', takeCursor);
+    curRef.on('child_changed', takeCursor);
+    curRef.on('child_removed', s => { cursors.delete(s.key); dirty = true; });
+
+    ref('bots').on('value', s => { bots = s.val() || {}; refreshMachines(); dirty = true; });
+    ref('swarm').on('value', s => { swarm = s.val() || {}; refreshMachines(); dirty = true; });
+    db.ref('.info/connected').on('value', s => {
+      if (!s.val()) return;
+      ref(`cursors/${me.id}`).onDisconnect().remove();
+      sendCursor();
+    });
+    addEventListener('pagehide', () => { ref(`cursors/${me.id}`).remove().catch(() => {}); if (isHost) ref('host').remove().catch(() => {}); });
+
+    setupHost();
+  }
+
+  // ---- The first inhabitants: blocks of text scattered over an empty map, each in its own colour.
+  //      Their words raise the first islands. Nobody knows who wrote them: they behave like machine text.
+  const POOL = [
+    ['the ferry leaves at six', 'but nobody takes it anymore.', 'we wave at it anyway.'],
+    ['ici on plante des tomates', 'même en novembre.', '— marguerite, 71 ans'],
+    ['lost: grey dog, answers to pixel', 'last seen near the red road', 'write here if you see him'],
+    ['3am, still awake.', 'hi to whoever reads this.', 'i hope you are real'],
+    ['recipe from my grandmother:', 'flour, water, salt, patience.', 'she never wrote it down. i do.'],
+    ['this bay has been ours since 2019', 'we swim here every sunday', 'no ads. no feed. just us.'],
+    ['the old forum died in 2014.', 'some of us moved here.', 'kestrel_88, still around'],
+    ["j'ai écrit ton nom sur la côte", "la marée ne l'a pas effacé.", 'pas encore.'],
+    ['band practice thursday', 'bring your own cables', 'the drummer is always late lol'],
+    ['if you can read this', 'you are standing on my island.', 'take your shoes off.'],
+    ['we built a bridge out of words', 'it held for a while'],
+    ['typo museum: teh, recieve, wierd', 'entry is free', 'donations welcome'],
+    ['first post. no idea what this is.', 'hello from lyon'],
+    ['someone keeps writing nice things', 'about the sea. who are you?', "it doesn't sound like a person."],
+    ['garage sale saturday', 'everything must go', 'except the cat'],
+    ['i come here when i cannot sleep', 'the blue helps'],
+    ['bus 41 was late again', 'i counted the pigeons. 23.', 'new record'],
+    ['mon frère dit que cette carte', "n'existe pas vraiment.", 'mon frère dit beaucoup de choses.'],
+    ['does anyone know a good', 'plumber near the east coast', 'asking for my sink'],
+    ['day 12 of learning guitar', 'fingers hurt', 'neighbours hate me'],
+    ['RIP my tamagotchi', '1997-1997', 'gone too soon'],
+    ['wrote a poem but deleted it', 'this is the space where it was'],
+    ['on cherche un quatrième', 'pour la belote du mardi.', 'café offert.'],
+    ['the lighthouse keeper left', 'the light is still on', 'nobody knows who pays the bill'],
+    ['note to self:', 'buy milk', 'call mum back', 'stop writing on maps'],
+    ['grandpa says the sea used to', 'be further away.', 'he also says a lot of things.'],
+    ['anyone else remember msn?', 'my status was a song lyric', 'for three years straight'],
+    ['je reviens ici chaque soir', 'pour voir si quelqu\'un a répondu.', 'toujours rien. demain peut-être.'],
+    ['found a shell on the shore.', 'kept it. sorry.'],
+    ['to the person who fixed my typo', 'yesterday: thank you', '(i think it was a person)'],
+    ['skate park closes at 9', 'nobody leaves at 9'],
+    ['my cat walked on the keyboard', 'jjjjjjjjjjjjjjjj', 'leaving it, she worked hard'],
+    ['petit rappel: la fête du quartier', 'c\'est samedi, 15h.', 'apportez des chaises.'],
+    ['i miss the internet', 'when it was slower', 'and weirder'],
+    ['we planted a flag here', 'it was a sock', 'it counts'],
+    ['the radio played our song', 'in the supermarket today', 'i had to leave the cereal aisle'],
+    ['exams tomorrow', 'i am writing on a map instead', 'great choices'],
+    ['nobody reads the terms and', 'conditions. except me. they', 'are wild. trust me.'],
+    ['chez nous on dit pain au chocolat', 'fin du débat', 'merci'],
+    ['tides at 6:14 and 18:40', 'bring boots'],
+    ['hello from a train', 'no signal for the next hour', 'so this is goodbye for now'],
+    ['dad joke corner:', 'why did the map blush?', 'it saw the sea bed'],
+    ['I KNOW THIS ISNT THE PLACE', 'but my code finally works', 'thank you for coming to my talk'],
+    ['the cafe on the corner closed', 'after 40 years.', 'the smell of toast is still there.'],
+    ['est-ce que quelqu\'un a vu', 'mes clés? porte-clé en forme', 'de sardine.'],
+    ['broke up today.', 'writing it here so it is', 'somewhere other than my head'],
+    ['this island is now a republic', 'population: 2', 'anthem tbd'],
+    ['pls stop drawing on the bridge', 'thx', '- the bridge committee'],
+    ['raining here', 'how is it where you are'],
+    ['saw a fox at the bus stop', 'it looked at me like i was late'],
+    ['ma fille a écrit son premier mot', 'ici: "bato"', 'on garde.'],
+    ['chess club meets on the north', 'shore. bring a board.', 'or a rock that looks like one.'],
+    ['some days i just want to', 'type and not be seen.', 'today is one of those days'],
+    ['moved here from the old site', 'the colours are nicer', 'the people are the same'],
+    ['who keeps leaving the', 'word "vibrant" everywhere', 'it is getting weird'],
+    ['the moon was huge tonight', 'did anyone else see it'],
+    ['on a fait un feu sur la plage', 'les flics sont venus', 'ils sont restés pour les chamallows'],
+    ['writing my thesis', 'chapter 3', 'please send help or snacks'],
+    ['our street floods every march', 'we make boats out of', 'the recycling'],
+    ['the library has a new cat', 'her name is dewey', 'she does not lend books'],
+    ['found my old diary.', 'age 14 me was dramatic.', 'age 31 me is too.'],
+    ['ne marchez pas sur les pelouses', 'il n\'y a pas de pelouses', 'mais quand même'],
+    ['i typed this with one hand', 'holding a baby in the other', 'she says hi (she does not)'],
+    ['map rules:', '1. be nice', '2. no ads', '3. see rule 1'],
+    ['the corner shop guy knows my', 'order. i have never told him', 'my name.'],
+    ['sunrise from the east cliff', '6:02', 'worth the alarm'],
+    ['grève demain', 'pas de bus', 'on marche, on chante'],
+    ['my plants are dying', 'i talk to them anyway', 'it is mostly apologies'],
+    ['is it just me or does the', 'new person sound like a', 'motivational poster'],
+    ['karaoke night was a mistake', 'a beautiful mistake'],
+    ['lost a glove near the harbour', 'left hand. red.', 'the right one misses it'],
+    ['we are three friends writing', 'from the same couch', 'hi from the left side'],
+    ['vu une baleine ce matin', 'enfin je crois', 'ou un très gros rocher'],
+    ['for sale: one bike', 'two flat tyres', 'a lot of character'],
+    ['still thinking about that', 'sandwich from 2016'],
+    ['my mum asked what this site is', 'i said a map', 'she said of what'],
+    ['marathon training week 3', 'knees: no', 'heart: yes'],
+    ['les mouettes ont volé mon sandwich', 'deux fois', 'elles me connaissent'],
+    ['dear whoever lives east of here:', 'your words grew into my island', 'we are neighbours now'],
+    ['the wifi password is on the fridge', 'the fridge is on fire', 'long story'],
+    ['brb', 'getting tea'],
+    ['i wrote here last winter', 'the land is bigger now', 'someone has been busy'],
+    ['quiet hours after 10 please', 'some of us are writing'],
+    ['old song stuck in my head', 'can not remember the words', 'just the feeling'],
+    ['mon grand-père était pêcheur', 'il disait que la mer', 'ne ment jamais'],
+    ['the new neighbour seems nice', 'a bit too nice', 'keeping an eye on them'],
+    ['snow day!!', 'nobody went to work', 'we built a lopsided man'],
+    ['learning to bake bread', 'loaf 7: edible', 'loaf 8: a brick, but a nice brick'],
+    ['this used to be a parking lot', 'now it is an island', 'progress'],
+    ['est-ce que vous aussi', 'vous lisez les vieux messages', 'avant de dormir?'],
+  ];
+  const NATIVE_COUNT = 48;
+  const isNative = o => typeof o === 'string' && o.startsWith('native');
+  // a block's cells, as path -> value, for text t at (x, y)
+  function blockCells(i, b, t, out) {
+    POOL[t].forEach((l, j) => [...l].forEach((ch, c) => {
+      if (ch === ' ') return;
+      const x = mod(b.x + c, COLS), y = mod(b.y + j, ROWS), cur = cells.get(y * COLS + x);
+      // never over someone else's writing
+      if (cur && !isNative(cur.o) && out[`cells/${x}_${y}`] === undefined) return;
+      out[`cells/${x}_${y}`] = { c: ch, k: b.k, o: 'native' + i };
+    }));
+  }
+  async function seedNatives() {
+    if (!db) return;
+    try { if (!(await ref('seeded').transaction(cur => cur ? undefined : true)).committed) return; }
+    catch (e) { return; }
+    let st = 20261015;
+    const rnd = () => { st = (Math.imul(st, 1664525) + 1013904223) >>> 0; return st / 4294967296; };
+    const order = POOL.map((_, i) => i).sort(() => rnd() - .5);
+    const spots = [], updates = {};
+    for (let i = 0; i < NATIVE_COUNT; i++) {
+      let x, y, tries = 0;
+      do { x = (rnd() * COLS) | 0; y = (rnd() * ROWS) | 0; }
+      while (++tries < 800 && spots.some(p => Math.abs(wdelta(p.x - x, COLS)) < 40 && Math.abs(wdelta(p.y - y, ROWS)) < 14));
+      spots.push({ x, y });
+      // warm hues, spread around the wheel but skipping blue and violet
+      const h = (i * 137.5) % 260, b = { x, y, k: randColor(h < 190 ? h : h + 100, .55 + (i % 3) * .06), t: order[i % order.length] };
+      updates[`natives/${i}`] = b;
+      blockCells(i, b, b.t, updates);
+    }
+    seedSwarm(updates);
+    await ref('').update(updates).catch(() => {});
+  }
+  // the drones' first posts, written straight into the map when it is created, so a newcomer
+  // lands in a place that is already crowded with machine text
+  function seedSwarm(updates) {
+    const taken = new Set(cells.keys());
+    for (const path in updates) if (path.startsWith('cells/')) { const [x, y] = path.slice(6).split('_').map(Number); taken.add(y * COLS + x); }
+    const freeSeed = (x, y, w, h) => { for (let j = -1; j <= h; j++) for (let i = -2; i <= w + 1; i++) if (taken.has(keyOf(x + i, y + j))) return false; return true; };
+    for (let d = 0; d < SWARM; d++) {
+      // keep a drone the host may already have created, so its cursor and its posts match
+      const had = swarm[d] && swarm[d].id ? swarm[d] : null;
+      const drone = had ? { id: had.id, k: okColor(had.k), kind: had.kind || DRONE_KINDS[d % DRONE_KINDS.length] } : { id: randId(), k: randColor(), kind: DRONE_KINDS[d % DRONE_KINDS.length] };
+      // one path per field: an update may not hold both a path and one of its children
+      if (!had) { updates[`swarm/${d}/id`] = drone.id; updates[`swarm/${d}/k`] = drone.k; updates[`swarm/${d}/kind`] = drone.kind; }
+      for (let n = 0; n < SEED_PIECES; n++) {
+        const lines = droneText(drone.kind, '');
+        const w = Math.max(...lines.map(l => [...l].length)), h = lines.length;
+        let spot = null;
+        for (let i = 0; i < 40 && !spot; i++) {
+          const x = (Math.random() * COLS) | 0, y = (Math.random() * ROWS) | 0;
+          if (freeSeed(x, y, w, h)) spot = { x, y };
+        }
+        if (!spot) continue;
+        lines.forEach((l, j) => [...l].forEach((ch, c) => {
+          if (ch === ' ') return;
+          const x = mod(spot.x + c, COLS), y = mod(spot.y + j, ROWS);
+          taken.add(y * COLS + x);
+          updates[`cells/${x}_${y}`] = { c: ch, k: drone.k, o: drone.id };
+        }));
+        updates[`swarm/${d}/pieces/p${n}`] = { x: spot.x, y: spot.y, w, h, t: n };
+      }
+    }
+  }
+
+  // where the answer will be written: a random place, away from what other humans wrote, in the
+  // middle of the screen
+  let ans = { x: 0, y: 0, w: 34 };
+  function startView() {
+    cam.z = ZSTART;
+    ans.w = clamp(Math.floor((vw - 40) / (CW * ZSTART)), 12, 34);
+    for (let tries = 0; tries < 40; tries++) {
+      ans.x = (Math.random() * COLS) | 0; ans.y = (Math.random() * ROWS) | 0;
+      let clash = false;
+      for (let y = -3; y < 10 && !clash; y++) for (let x = -3; x < ans.w + 3; x++) if (isHuman(cells.get(keyOf(ans.x + x, ans.y + y)))) { clash = true; break; }
+      if (!clash) break;
+    }
+    centerOn(ans.x + ans.w / 2, ans.y + 1, ZSTART);
+    caret = { x: ans.x, y: ans.y, lineX: ans.x };
+  }
+
+  // ---- The machine writers. One connected browser hosts all of them: four harmless personas that
+  //      write pieces of their own (encyclopedia entries, stories, poems, news) and the swarm of
+  //      drones. If the host leaves or hides its tab, another
+  //      browser takes over where they were. Browsers with WebGPU volunteer first.
+  let isHost = false, claimTimer = 0, hostGen = 0;
+  const hasGPU = !!navigator.gpu;
+  function setupHost() {
+    const hostRef = ref('host');
+    hostRef.on('value', s => {
+      const h = s.val();
+      if (h === me.id) { if (!isHost) { isHost = true; runHost(); } }
+      else { isHost = false; if (!h) scheduleClaim(); }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && isHost) { isHost = false; hostRef.remove().catch(() => {}); }
+      else if (!document.hidden) scheduleClaim();
+    });
+  }
+  function scheduleClaim() {
+    clearTimeout(claimTimer);
+    claimTimer = setTimeout(() => {
+      if (document.hidden || isHost) return;
+      const hostRef = ref('host');
+      hostRef.transaction(cur => cur ? undefined : me.id)
+        .then(r => { if (r.committed && r.snapshot.val() === me.id) hostRef.onDisconnect().remove(); })
+        .catch(() => {});
+    }, (hasGPU ? 300 : 5000) + Math.random() * 1500);
+  }
+
+  async function runHost() {
+    const gen = ++hostGen;
+    const on = () => isHost && gen === hostGen;
+    loadBrain();
+    // the personas keep the same identity from one host to the next
+    await Promise.all(Object.keys(PERSONAS).map(p => ref(`bots/${p}`).transaction(cur => cur && cur.id ? undefined : { id: randId(), k: randColor() }).catch(() => {})));
+    Object.keys(PERSONAS).forEach((p, i) => sleep(1500 + i * 2500).then(() => botLoop(p, on)));
+    for (let d = 0; d < SWARM; d++) {
+      await ref(`swarm/${d}`).transaction(cur => cur && cur.id ? undefined : { id: randId(), k: randColor(), kind: DRONE_KINDS[d % DRONE_KINDS.length] }).catch(() => {});
+      sleep(500 + d * 400).then(() => droneLoop(d, on));
+    }
+  }
+
+  // ---- Moving and typing like a person
+  const writers = new Map();   // id -> { x, y } where its cursor is
+  function moveTo(w, x, y) {
+    const p = { x: mod(x, COLS), y: mod(y, ROWS) };
+    writers.set(w.id, { ...p, k: w.k });
+    if (db) ref(`cursors/${w.id}`).set({ x: p.x, y: p.y, k: w.k }).catch(() => {});
+  }
+  const present = new Set();
+  function presence(w) {
+    if (present.has(w.id)) return;
+    present.add(w.id);
+    if (db) ref(`cursors/${w.id}`).onDisconnect().remove();
+  }
+  // type some lines at (x, y), with the odd typo noticed and fixed. Returns false if interrupted.
+  async function typeLines(w, x, y, lines, ok, under) {
+    for (let j = 0; j < lines.length; j++) {
+      let cx = x;
+      for (const ch of lines[j]) {
+        if (!ok()) return false;
+        if (/[a-z]/i.test(ch) && Math.random() < .03) {
+          put(cx, y + j, pick('qwertyuiopasdfghjklzxcvbnm'), w.id, w.k, under && under(cx, y + j)); moveTo(w, cx + 1, y + j);
+          await sleep(rand(300, 700)); if (!ok()) return false;
+          put(cx, y + j, null, w.id, w.k); moveTo(w, cx, y + j);
+          await sleep(rand(150, 350)); if (!ok()) return false;
+        }
+        put(cx, y + j, ch === ' ' && !under ? null : ch, w.id, w.k, under && under(cx, y + j));
+        cx++; moveTo(w, cx, y + j);
+        await sleep(ch === ' ' ? rand(110, 320) : /[.,!?]/.test(ch) ? rand(250, 650) : rand(55, 170));
+      }
+      if (j < lines.length - 1) { await sleep(rand(300, 900)); moveTo(w, x, y + j + 1); }
+    }
+    return true;
+  }
+  const charAt = (x, y) => { const v = cells.get(keyOf(x, y)); return v ? v.c : ' '; };
+  const has = (x, y) => cells.has(keyOf(x, y));
+  const free = (x, y, w, h) => { for (let j = -1; j <= h; j++) for (let i = -2; i <= w + 1; i++) if (has(x + i, y + j)) return false; return true; };
+  function randomLand() {
+    let x, y, n = 0;
+    do { x = (Math.random() * COLS) | 0; y = (Math.random() * ROWS) | 0; } while (!isLand(x, y) && ++n < 400);
+    return { x, y };
+  }
+  // a random piece of someone else's writing: where it is, its line, and the text around it
+  function somewhere(notBy) {
+    const keys = [];
+    for (const [key, v] of cells) if (v.o !== notBy && v.c !== ' ') keys.push(key);
+    if (!keys.length) return null;
+    const key = pick(keys), hx = key % COLS, hy = (key / COLS) | 0;
+    let s = hx, e = hx;
+    while (hx - s < 200 && (has(s - 1, hy) || has(s - 2, hy))) s--;
+    while (e - hx < 200 && (has(e + 1, hy) || has(e + 2, hy))) e++;
+    const lines = [];
+    for (let y = hy - 5; y <= hy + 5; y++) {
+      let l = '';
+      for (let x = s - 20; x <= e + 30; x++) l += charAt(x, y);
+      if (l.trim()) lines.push(l.trim().replace(/\s+/g, ' '));
+    }
+    return { x: hx, y: hy, s, e, context: lines.join('\n').slice(-400) };
+  }
+  const STOP = new Set('this that with have from they them there their what when where which would could should about just like your yours here been were will into than then also some very much more really dans pour avec sont nous vous elle mais plus cette tout'.split(' '));
+  const wordsOf = t => (t.toLowerCase().match(/[a-zà-ÿ']{4,}/g) || []).filter(w => !STOP.has(w));
+  function wrap(text, width) {
+    const out = [];
+    for (const para of text.split('\n')) {
+      let line = '';
+      for (const w of para.split(/\s+/).filter(Boolean)) {
+        if (line && (line + ' ' + w).length > width) { out.push(line); line = ''; }
+        line = line ? line + ' ' + w : w.slice(0, width);
+      }
+      if (line) out.push(line);
+    }
+    return out;
+  }
+
+  // ---- The four harmless personas. Each writes a piece somewhere near other people's text,
+  //      wanders off, and after a while clears away its oldest piece to make room.
+  async function botLoop(p, on) {
+    while (on()) {
+      try {
+        const b = bots[p];
+        if (!b || !b.id) { await sleep(2000); continue; }
+        const w = { id: b.id, k: okColor(b.k) }, ok = () => on() && bots[p] && bots[p].id === w.id;
+        presence(w);
+        if (!writers.has(w.id)) { const c = cursors.get(w.id) || randomLand(); moveTo(w, c.x, c.y); }
+        const pieces = Object.entries(b.pieces || {}).sort((u, v) => (u[1].t || 0) - (v[1].t || 0));
+        if (pieces.length >= PIECES_PER_BOT) {
+          const [pid, pc] = pieces[0];
+          if (!(await erasePiece(w, pc, ok))) continue;
+          ref(`bots/${p}/pieces/${pid}`).remove().catch(() => {});
+        }
+        const near = somewhere(w.id);
+        const nouns = near ? wordsOf(near.context).filter(w => w.length >= 5 && /^[a-z]+$/.test(w)) : [];
+        const topic = nouns.length && Math.random() < .35 ? pick(nouns) : pick(TOPICS);
+        const lines = wrap(await personaWrite(p, topic, near ? near.context : ''), 34).slice(0, 7);
+        if (!lines.length || !ok()) { await sleep(3000); continue; }
+        const width = Math.max(...lines.map(l => l.length)), height = lines.length;
+        let spot = null;
+        for (let i = 0; i < 60 && !spot; i++) {
+          const c = near && i < 45 ? { x: near.x + ((rand(-70, 70)) | 0), y: near.y + ((rand(-22, 22)) | 0) } : randomLand();
+          if (free(c.x, c.y, width, height)) spot = { x: mod(c.x, COLS), y: mod(c.y, ROWS) };
+        }
+        if (!spot) { await sleep(4000); continue; }
+        // stroll over, hesitate, write
+        const at = writers.get(w.id);
+        moveTo(w, (at.x + spot.x) / 2 + rand(-10, 10), (at.y + spot.y) / 2 + rand(-4, 4)); await sleep(rand(600, 1600));
+        moveTo(w, spot.x, spot.y); await sleep(rand(800, 2000));
+        if (!ok()) continue;
+        ref(`bots/${p}/pieces`).push({ x: spot.x, y: spot.y, w: width, h: height, t: serverNow() }).catch(() => {});
+        await typeLines(w, spot.x, spot.y, lines, ok);
+        await sleep(rand(5000, 12000));
+      } catch (e) { console.warn('[bvh] persona', p, e); await sleep(2000); }
+    }
+  }
+  async function erasePiece(w, pc, ok) {
+    if (!Number.isInteger(pc.x) || !Number.isInteger(pc.y)) return true;
+    moveTo(w, pc.x + (pc.w || 0), pc.y + (pc.h || 1) - 1); await sleep(rand(800, 1800));
+    for (let y = pc.y + Math.min(pc.h || 1, 10) - 1; y >= pc.y; y--) for (let x = pc.x + Math.min(pc.w || 0, 60); x >= pc.x; x--) {
+      if (!ok()) return false;
+      const v = cells.get(keyOf(x, y));
+      if (!v || v.o !== w.id) continue;
+      put(x, y, null, w.id, w.k); moveTo(w, x, y);
+      await sleep(rand(25, 70));
+    }
+    return true;
+  }
+
+  // ---- The swarm. Small bots with no language model, posting the kind of filler that fills the
+  //      internet: spam, replies to nobody, fake reviews, engagement bait, generic "insight", and
+  //      copies of other people's lines. They type a word at a time, fast, near other text, and
+  //      clear their oldest post when they have too many. They are harmless, and they are everywhere.
+  const DRONE_KINDS = ['spam', 'reply', 'review', 'slop', 'bait', 'copy'];
+  const FILLER = ['crypto', 'sneakers', 'recipes', 'followers', 'headphones', 'vacation', 'mindset', 'skincare', 'productivity', 'content',
+    'airfryer', 'motivation', 'investing', 'the algorithm', 'nostalgia', 'self care', 'gadgets', 'the weekend', 'coffee', 'success'];
+  const DRONE = {
+    spam: ['best {w} deals 2026 · click here', 'top 10 {w} you need right now', 'earn $$$ from home with {w}', 'free {w} · limited offer · act now',
+      'cheap {w} online · fast shipping', 'buy followers · buy likes · buy {w}', '{w} {w} {w} {w}', 'you won! claim your {w} now', 'hot singles near {w}'],
+    reply: ['great post!', 'so true', 'this.', 'thanks for sharing', '+1', 'following', 'agreed 100%', 'came here to say this', 'underrated',
+      'first', 'lol same', 'who else is here in 2026?', 'bump', 'nice', 'wow', '@user{n} exactly', '@user{n} source?', 'saved'],
+    review: ['★★★★★ amazing {w}, would buy again', '★★★★☆ {w} arrived on time', 'five stars. {w} changed my life', 'verified buyer: {w} as described',
+      '★★★★★ best {w} ever!!!', '★☆☆☆☆ {w} broke after a day', 'highly recommend this {w}'],
+    slop: ['did you know? {w} is a testament to resilience.', 'in today\'s fast-paced world, {w} matters.', 'let\'s delve into the tapestry of {w}.',
+      '{w}: a journey of growth.', 'unlock the power of {w} today.', '5 reasons {w} is the future.', '{w} is more than a trend, it is a mindset.'],
+    bait: ['like if you remember {w}', 'only real ones know about {w}', 'type yes if you agree', 'share before it gets deleted',
+      'nobody talks about {w} anymore', 'comment your favourite {w}', 'is it just me or is {w} back?', 'tag someone who needs {w}'],
+  };
+  function droneText(kind, context) {
+    const words = wordsOf(context).filter(w => /^[a-z]+$/.test(w));
+    const fill = t => t.replace(/\{w\}/g, () => words.length && Math.random() < .5 ? pick(words) : pick(FILLER)).replace('{n}', () => (Math.random() * 9000 + 1000) | 0);
+    if (kind === 'copy') {
+      // recycled content: one of somebody's lines, copied as is
+      const line = context.split('\n').filter(l => l.length > 8);
+      if (line.length) return [pick(line).slice(0, 40)];
+      kind = 'reply';
+    }
+    const n = kind === 'reply' ? 1 + (Math.random() < .3) : 1 + ((Math.random() * 3) | 0);
+    const out = [];
+    for (let i = 0; i < n; i++) out.push(fill(pick(DRONE[kind] || DRONE.reply)));
+    return out;
+  }
+  // write a whole word at once: one database update, one click
+  function putWord(w, x, y, word) {
+    const updates = {};
+    [...word].forEach((ch, i) => {
+      if (ch === ' ') return;
+      const cx = mod(x + i, COLS), cy = mod(y, ROWS), v = { c: ch, k: w.k, o: w.id };
+      cellSet(cy * COLS + cx, v);
+      updates[`cells/${cx}_${cy}`] = v;
+    });
+    keySound(keyOf(x, y), w.id, false);
+    if (db) ref('').update(updates).catch(() => {});
+  }
+  // ---- Failed copies. Where human writing has killed the machine text, the drones come back and
+  //      try to copy the human text next to it: letters dropped, swapped or doubled, look-alike
+  //      characters, words skipped or repeated, a marketing word slipped in. Recognisable, and wrong.
+  function nearestHuman(cx, cy) {
+    let best = null, bd = Infinity;
+    for (let dy = -AREA_Y; dy <= AREA_Y; dy++) for (let dx = -AREA_X; dx <= AREA_X; dx++) {
+      const v = cells.get(keyOf(cx + dx, cy + dy));
+      if (!isHuman(v) || v.c === ' ') continue;
+      const d = (dx / (AREA_X + 1)) ** 2 + (dy / (AREA_Y + 1)) ** 2;
+      if (d < bd) { bd = d; best = { x: mod(cx + dx, COLS), y: mod(cy + dy, ROWS), o: v.o }; }
+    }
+    return best;
+  }
+  // the human text around one of its letters: the lines of that writer, a few above and below
+  function humanLines(h) {
+    const mine = (x, y) => { const v = cells.get(keyOf(x, y)); return v && v.o === h.o; };
+    let s = h.x, e = h.x;
+    while (h.x - s < 60 && (mine(s - 1, h.y) || mine(s - 2, h.y))) s--;
+    while (e - h.x < 60 && (mine(e + 1, h.y) || mine(e + 2, h.y))) e++;
+    const lines = [];
+    for (let y = h.y - 3; y <= h.y + 3; y++) {
+      let l = '';
+      for (let x = s; x <= e; x++) l += mine(x, y) ? charAt(x, y) : ' ';
+      if (l.trim()) lines.push(l.trim().replace(/\s+/g, ' '));
+    }
+    return lines;
+  }
+  const LOOK = { a: '@', e: '3', i: '1', l: '1', o: '0', s: '5', t: '7', b: '8', g: '9', z: '2' };
+  const KEYS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+  const neighbour = ch => {
+    const lo = ch.toLowerCase();
+    for (const row of KEYS) { const i = row.indexOf(lo); if (i >= 0) return row[clamp(i + (Math.random() < .5 ? -1 : 1), 0, row.length - 1)]; }
+    return ch;
+  };
+  function botch(lines) {
+    const p = rand(.12, .3);   // how badly this copy goes
+    return lines.map(line => {
+      const out = [];
+      for (let word of line.split(' ')) {
+        const r = Math.random();
+        if (r < p * .25) continue;                                    // skipped
+        if (r < p * .45) { out.push(pick(FILLER)); continue; }        // replaced by filler
+        word = [...word].map(ch => {
+          const q = Math.random();
+          if (!/[a-zà-ÿ]/i.test(ch) || q > p * .8) return ch;
+          if (q < p * .2) return '';                                    // dropped
+          if (q < p * .4) return ch + ch;                               // doubled
+          if (q < p * .6 && LOOK[ch.toLowerCase()]) return LOOK[ch.toLowerCase()];
+          return neighbour(ch);                                         // wrong key
+        }).join('');
+        if (word.length > 2 && Math.random() < p * .5) { const i = (Math.random() * (word.length - 1)) | 0; word = word.slice(0, i) + word[i + 1] + word[i] + word.slice(i + 2); }
+        out.push(word);
+        if (Math.random() < p * .3) out.push(word);                   // stutter
+      }
+      if (Math.random() < p * .4) out.push(pick(['!!', '✓', '#ad', '...', '(copy)', '™']));
+      return out.join(' ').toLowerCase();
+    }).filter(l => l.trim());
+  }
+  // a recent clearing that still has human text next to it, with the botched copy to write there:
+  // a few words only, scattered at a distance from the human text, never two copies side by side
+  const copies = [];           // { x, y, t } recent copies (host only)
+  function copyJob() {
+    const now = performance.now();
+    while (clearings.length && now - clearings[0].t > CLEARING_LIFE) clearings.shift();
+    while (copies.length && now - copies[0].t > CLEARING_LIFE) copies.shift();
+    for (let tries = 0; tries < 6 && clearings.length; tries++) {
+      const i = (Math.random() * clearings.length) | 0, c = clearings[i];
+      const h = nearestHuman(c.x, c.y);
+      if (!h) { clearings.splice(i, 1); continue; }
+      const src = humanLines(h).filter(l => l.length > 3);
+      if (!src.length) { clearings.splice(i, 1); continue; }
+      const words = pick(src).split(' '), n = Math.min(words.length, 2 + ((Math.random() * 4) | 0)), at = (Math.random() * (words.length - n + 1)) | 0;
+      const line = botch([words.slice(at, at + n).join(' ')])[0];
+      if (!line) continue;
+      const w = Math.min(34, [...line].length);
+      const ok = (x, y) => {
+        if (copies.some(p => Math.abs(wdelta(p.x - x, COLS)) < COPY_GAP_X && Math.abs(wdelta(p.y - y, ROWS)) < COPY_GAP_Y)) return false;
+        if (!free(x, y, w, 1)) return false;
+        for (let j = -COPY_NEAR_Y; j <= COPY_NEAR_Y; j++) for (let k = -COPY_NEAR_X; k <= w + COPY_NEAR_X; k++) if (isHuman(cells.get(keyOf(x + k, y + j)))) return false;
+        return true;
+      };
+      for (let m = 0; m < 40; m++) {
+        // somewhere on a ring around the human letter, between near and far
+        const a = Math.random() * TAU, d = rand(.45, 1);
+        const x = Math.round(h.x + Math.cos(a) * COPY_FAR_X * d - w / 2), y = Math.round(h.y + Math.sin(a) * COPY_FAR_Y * d);
+        if (ok(x, y)) {
+          clearings.splice(i, 1);
+          copies.push({ x, y, t: now });
+          return { x: mod(x, COLS), y: mod(y, ROWS), lines: [[...line].slice(0, w).join('')], w, h: 1 };
+        }
+      }
+      clearings.splice(i, 1);
+    }
+    return null;
+  }
+  // copying is slower than posting: one letter at a time, looking back at the original now and then
+  async function typeCopy(w, job, ok) {
+    for (let j = 0; j < job.lines.length; j++) {
+      let cx = job.x;
+      for (const ch of job.lines[j]) {
+        if (!ok()) return;
+        const key = keyOf(cx, job.y + j);
+        if (ch !== ' ' && !isHuman(cells.get(key))) putWord(w, cx, job.y + j, ch);
+        cx++; moveTo(w, cx, job.y + j);
+        await sleep(ch === ' ' ? rand(200, 500) : Math.random() < .08 ? rand(600, 1400) : rand(90, 220));
+      }
+      await sleep(rand(400, 1000)); moveTo(w, job.x, job.y + j + 1);
+    }
+  }
+  async function droneLoop(d, on) {
+    while (on()) {
+      try {
+        const b = swarm[d];
+        if (!b || !b.id) { await sleep(2000); continue; }
+        const w = { id: b.id, k: okColor(b.k) }, ok = () => on() && swarm[d] && swarm[d].id === w.id;
+        presence(w);
+        if (!writers.has(w.id)) { const c = cursors.get(w.id) || randomLand(); moveTo(w, c.x, c.y); }
+        // too many posts: the oldest goes, all at once
+        const pieces = Object.entries(b.pieces || {}).sort((u, v) => (u[1].t || 0) - (v[1].t || 0));
+        if (pieces.length >= PIECES_PER_DRONE) {
+          const [pid, pc] = pieces[0], updates = {};
+          if (Number.isInteger(pc.x) && Number.isInteger(pc.y)) {
+            for (let y = pc.y; y < pc.y + Math.min(pc.h || 1, 6); y++) for (let x = pc.x; x <= pc.x + Math.min(pc.w || 0, 60); x++) {
+              const key = keyOf(x, y), v = cells.get(key);
+              if (v && v.o === w.id) { cellDel(key); updates[`cells/${key % COLS}_${(key / COLS) | 0}`] = null; }
+            }
+          }
+          updates[`swarm/${d}/pieces/${pid}`] = null;
+          if (db) await ref('').update(updates).catch(() => {});
+        }
+        // a clearing next to human text: go and try to copy it
+        const job = Math.random() < COPY_CHANCE ? copyJob() : null;
+        if (job) {
+          moveTo(w, job.x, job.y); await sleep(rand(500, 1200));
+          if (!ok()) continue;
+          ref(`swarm/${d}/pieces`).push({ x: job.x, y: job.y, w: job.w, h: job.h, t: serverNow() }).catch(() => {});
+          await typeCopy(w, job, ok);
+          await sleep(rand(1500, 5000));
+          continue;
+        }
+        const near = somewhere(w.id);
+        const lines = droneText(b.kind, near ? near.context : '');
+        const width = Math.max(...lines.map(l => [...l].length)), height = lines.length;
+        let spot = null;
+        for (let i = 0; i < 40 && !spot; i++) {
+          const c = near && i < 30 ? { x: near.x + ((rand(-30, 30)) | 0), y: near.y + ((rand(-10, 10)) | 0) } : randomLand();
+          if (free(c.x, c.y, width, height)) spot = { x: mod(c.x, COLS), y: mod(c.y, ROWS) };
+        }
+        if (!spot) { await sleep(1500); continue; }
+        moveTo(w, spot.x, spot.y); await sleep(rand(300, 900));
+        if (!ok()) continue;
+        ref(`swarm/${d}/pieces`).push({ x: spot.x, y: spot.y, w: width, h: height, t: serverNow() }).catch(() => {});
+        for (let j = 0; j < lines.length && ok(); j++) {
+          let cx = spot.x;
+          for (const word of lines[j].split(/(\s+)/)) {
+            if (!ok()) break;
+            if (word.trim()) { putWord(w, cx, spot.y + j, word); moveTo(w, cx + [...word].length, spot.y + j); await sleep(rand(160, 420)); }
+            cx += [...word].length;
+          }
+        }
+        await sleep(rand(1500, 5000));
+      } catch (e) { console.warn('[bvh] drone', d, e); await sleep(2000); }
+    }
+  }
+
+  // ---- Voices: SmolLM2 in the host's browser when it can, a cheap imitation otherwise.
+  //      One model for everyone, so requests wait their turn.
+  const PERSONAS = {
+    wiki: { name: 'the encyclopedist', sys: 'You write encyclopedia entries in the neutral style of Wikipedia. Output only the entry.', ask: t => `Write a two-sentence encyclopedia entry about "${t}", a place on a small island. Start with "${cap(t)} is".`, max: 70 },
+    story: { name: 'the storyteller', sys: 'You write very short stories with simple words. Output only the story.', ask: t => `Write a three-sentence story about ${t}. Start with "${pick(['One morning', 'Nobody knew why', 'Every night', 'Last winter', 'The day'])}".`, max: 80 },
+    poem: { name: 'the poet', sys: 'You write short free-verse poems in lowercase. Output only the poem.', ask: t => `Write a four-line poem about ${t}.`, max: 50 },
+    news: { name: 'the newsreader', sys: 'You write local news headlines. Output only the headlines.', ask: t => `Write two short news headlines about ${t} on a small island, one per line.`, max: 50 },
+  };
+  const TOPICS = ['the harbour', 'the night ferry', 'a lost dog', 'the lighthouse', 'rain', 'the market', 'a quiet island', 'the tide', 'an old forum', 'the bakery',
+    'the east coast', 'a garage sale', 'the moon', 'a bridge', 'the fishermen', 'a festival', 'the school', 'the wind', 'a stranger', 'the map itself',
+    'the archive', 'a cat', 'insomnia', 'a band', 'the post office', 'gulls', 'the cliff', 'a sunday swim', 'the library', 'snow'];
+  const FALLBACK = {
+    wiki: t => [`${cap(t)} is a small settlement on the ${pick(['north', 'east', 'south', 'west'])} shore of the archipelago.`, `It is known for its ${pick(['harbour', 'markets', 'gulls', 'long winters', 'handwritten signs'])} and a population that changes from day to day.`, pick(['Its origins are disputed.', 'Most of its history was written by visitors.', 'The name first appears in an anonymous note.'])].join(' '),
+    story: t => [`Nobody remembered who first wrote about ${t}.`, pick(['Then one night the words were simply there.', 'A child found the line and read it aloud.', 'The tide came and went around it.']), pick(['It stayed, and the island grew around it.', 'By morning someone had answered.', 'Everyone pretended not to have noticed.'])].join(' '),
+    poem: t => [`${t} at the edge of the map`, pick(['the blue keeps every word', 'nobody signs their name', 'the land is made of letters']), pick(['and still somebody types', 'a cursor blinking, waiting', 'we were here, we were here']), pick(['until the tide comes in', 'and then the screen goes dark', 'say it again, softly'])].join('\n'),
+    news: t => [`- ${cap(t)}: residents report ${pick(['unusual activity', 'new land overnight', 'a missing word', 'strange typing at night'])}`, `- ${pick(['Weather: calm seas, light typing expected', 'Ferry service delayed again', 'Island census postponed', 'Council asks visitors to sign their notes'])}`].join('\n'),
+  };
+  const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+  let brain = null, brainState = 'idle', queue = Promise.resolve();
+  async function loadBrain() {
+    if (brainState !== 'idle' || !hasGPU) return;
+    brainState = 'loading';
+    try {
+      const adapter = await navigator.gpu.requestAdapter();
+      if (!adapter) throw new Error('no WebGPU adapter');
+      const webllm = await import(WEBLLM);
+      brain = await webllm.CreateMLCEngine(adapter.features.has('shader-f16') ? MODEL : MODEL_F32, {
+        initProgressCallback: p => console.debug('[bvh] model', p.text),
+      });
+      brainState = 'ready';
+      console.info('[bvh] language model ready');
+    } catch (e) { console.warn('[bvh] no language model, imitating instead', e); brainState = 'failed'; }
+  }
+  // one request at a time; null if there is no model or it takes too long
+  function ask(system, user, max, temperature = 1) {
+    if (brainState !== 'ready') return Promise.resolve(null);
+    const run = queue.then(() => Promise.race([
+      brain.chat.completions.create({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature, top_p: .9, max_tokens: max })
+        .then(r => r && r.choices && r.choices[0] && r.choices[0].message.content),
+      sleep(25000).then(() => null),
+    ])).catch(e => { console.warn('[bvh] generation', e); return null; });
+    queue = run.then(() => {}, () => {});
+    return run;
+  }
+  // small models like to talk about the task instead of doing it: drop those lines
+  const META = /\b(here is|here's|here are|sure|certainly|as requested|i write|i'm open|i am open|you provide|you might|subject|instruction|other notes|four-line|4-line|two-sentence|three-sentence)\b|^(title|headline|poem|story|entry)s?\s*:/i;
+  const scrub = s => (s || '').replace(/\*\*?|__|#+\s?/g, '').replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}]/gu, '').replace(/^["'“”]+|["'“”]+$/g, '').trim();
+  const leaks = s => /\b(as an ai|language model|i am an ai|i'm an ai|assistant)\b/i.test(s);
+  async function personaWrite(p, topic, context) {
+    const P = PERSONAS[p];
+    let out = await ask(P.sys, P.ask(topic), P.max, .75);
+    out = scrub(out).split('\n').map(l => l.trim().replace(/^(line|headline)\s*\d*\s*:\s*/i, '').replace(/["“”]/g, '')).filter(l => l && !META.test(l)).join('\n');
+    if (!out || leaks(out) || out.length < 20) return FALLBACK[p](topic);
+    if (p === 'poem') return out.split('\n').slice(0, 5).join('\n');
+    if (p === 'news') return out.split('\n').slice(0, 3).map(l => '- ' + l.replace(/^[-–•*\s]*(\d+[.)]\s*)?/, '')).join('\n');
+    // prose: stop at the last full sentence
+    out = out.replace(/\n+/g, ' ').slice(0, 230);
+    const end = Math.max(out.lastIndexOf('. '), out.lastIndexOf('! '), out.lastIndexOf('? '), /[.!?]$/.test(out) ? out.length - 1 : -1);
+    return end > 30 ? out.slice(0, end + 1) : FALLBACK[p](topic);
+  }
+
+  // ---- Frame
+  let last = performance.now(), crawlAt = 0, renderAt = 0;
+  function frame(t) {
+    const dt = Math.min(.05, (t - last) / 1000); last = t;
+    const b = Math.floor(t / 530) % 2;
+    if (b !== blink) { blink = b; if (focused || intro) dirty = true; }
+    {
+      stepDecay(dt, t);
+      stepCharges(dt, t);
+      // ink comes back slowly; redraw when the cursor fills by a visible step
+      if (ink < INK_MAX) {
+        const before = Math.floor(ink);
+        ink = Math.min(INK_MAX, ink + dt * INK_REGEN);
+        if (Math.floor(ink) !== before) { dirty = true; if (Math.floor(ink) % 5 === 0) saveInk(); }
+      }
+      if (t - inkEmptyAt < 500) dirty = true;
+      stepSuggestion(t);
+      stepWarm(dt);
+      stepReveal(t);
+      // the machine text keeps crawling
+      if (t - crawlAt > 120) { crawlAt = t; dirty = true; }
+      // while lots of letters are dying, 30 images a second are enough
+      const busy = dying.size > 40;
+      if (dirty && (!busy || t - renderAt > 32)) { dirty = false; renderAt = t; render(); }
+    }
+    requestAnimationFrame(frame);
+  }
+  document.fonts.ready.then(() => { dirty = true; });
+  requestAnimationFrame(frame);
+  connect();
+
+  // ---- TEST: a fake human, only on this screen, comes next to my cursor and writes for a while, so
+  //      the link, the endless ink and the colour can be tried alone. Nothing is sent to the database.
+  //      While it runs, the button shows how far I lean (− machine, + human).
+  const testBtn = $('testBtn');
+  let testing = null;
+  const TEST_LINES = ['i was here before the bots', 'my grandmother wrote letters by hand', 'this one is not autocompleted',
+    'we are still here, typing slowly', 'nobody told me what to write', 'two cursors, one sentence'];
+  testBtn.addEventListener('click', () => {
+    if (testing) { testing.end = 0; testing.step(); return; }   // a second click stops it
+    const id = 'test-' + randId(), k = pick(PASTELS.filter(c => c !== me.color));
+    const t = { id, k, x: mod(caret.x - 6, COLS), y: mod(caret.y + 2, ROWS), lx: 0, line: pick(TEST_LINES), i: 0, saved: new Map(), end: performance.now() + TEST_MS, rows: 0 };
+    t.lx = t.x; testing = t; t.step = () => step();
+    cursors.set(id, { x: t.x, y: t.y, k });
+    testBtn.classList.add('on');
+    let timer = 0;
+    const step = () => {
+      clearTimeout(timer);
+      if (testing !== t) return;
+      if (performance.now() > t.end) {
+        // gone: its cursor and its letters, and what was under them comes back
+        cursors.delete(id);
+        for (const [key, old] of t.saved) { if (old) cellSet(key, old); else cellDel(key); }
+        testing = null; testBtn.classList.remove('on'); testBtn.textContent = 'TEST'; dirty = true;
+        return;
+      }
+      // stays close to me: if I have gone away, it walks over
+      const dx = wdelta(caret.x - t.x, COLS), dy = wdelta(caret.y - t.y, ROWS);
+      // stays within reach of me (lines start a little left of my cursor, so they stay linked);
+      // when it walks over, it starts on a fresh row, never over what it already wrote
+      if (Math.abs(dx) > LINK_W - 6 || Math.abs(dy) > LINK_H - 2) { t.rows = (t.rows + 2) % 8; t.x = mod(caret.x - 6, COLS); t.y = mod(caret.y + 2 + t.rows, ROWS); t.lx = t.x; t.i = 0; t.line = pick(TEST_LINES); }
+      else if (t.i >= t.line.length) { t.x = t.lx; t.y = mod(t.y + 1, ROWS); t.i = 0; t.line = pick(TEST_LINES); }
+      else {
+        const ch = t.line[t.i++], key = keyOf(t.x, t.y);
+        if (!t.saved.has(key)) t.saved.set(key, cells.get(key) || null);
+        if (ch === ' ') cellDel(key);
+        else { const v = { c: ch, k, o: id }; if (linkedIds.has(id)) v.l = 1; cellSet(key, v); keySound(key, id, false); }
+        t.x = mod(t.x + 1, COLS);
+      }
+      cursors.set(id, { x: t.x, y: t.y, k });
+      testBtn.textContent = `STOP TEST · lean ${lean >= 0 ? '+' : ''}${lean.toFixed(2)}`;
+      dirty = true;
+      timer = setTimeout(step, 140 + Math.random() * 220);
+    };
+    step();
+  });
+
+  // ---- "you" appears after a few seconds of doing nothing, and goes away at the next gesture
+  const hud = $('hud');
+  let idleTimer = 0;
+  function wake() {
+    hud.classList.remove('idle');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => hud.classList.add('idle'), 4000);
+  }
+  for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart']) addEventListener(ev, wake, { capture: true, passive: true });
+  wake();
+
+  // ---- Start: answer the question. The answer is typed straight onto the empty sea, in the middle
+  //      of the screen; Enter writes it into the world there, then the land and the machine text
+  //      around it come up.
+  const qIn = $('qIn'), enterHint = $('enterHint');
+  // a different question each time someone arrives, set on two lines of about the same length
+  const QUESTIONS = [
+    'What differentiates humans from robots?',
+    "What can't a machine pretend to feel?",
+    'What would prove you are not a bot?',
+    'What did you do today that no machine did?',
+    'What mistake are you proud of?',
+    'When did you last feel alone online?',
+    'What are you afraid of forgetting?',
+    'What should never be automated?',
+    'What sentence would you write on a wall?',
+    'Say something a machine would never say.',
+    'Write something only you could write.',
+    'What does silence look like?',
+    'Tell us a secret, nobody will know it was you.',
+  ];
+  {
+    const words = pick(QUESTIONS).split(' ');
+    let best = 1, bestLen = Infinity;
+    for (let i = 1; i < words.length; i++) {
+      const len = Math.max(words.slice(0, i).join(' ').length, words.slice(i).join(' ').length);
+      if (len < bestLen) { bestLen = len; best = i; }
+    }
+    // a comma is where the question breathes: break there
+    const comma = words.findIndex(w => w.endsWith(','));
+    if (comma >= 0 && comma < words.length - 1) best = comma + 1;
+    const h = $('introTitle'); h.textContent = words.slice(0, best).join(' ');
+    h.append(document.createElement('br'), words.slice(best).join(' '));
+  }
+  startView();
+  document.body.classList.add('arriving');
+  for (const ev of ['pointerdown', 'wheel']) addEventListener(ev, e => { if (intro && !e.target.closest('#dev')) { e.preventDefault(); e.stopPropagation(); qIn.focus({ preventScroll: true }); } }, { capture: true, passive: false });
+  qIn.focus({ preventScroll: true });
+  qIn.addEventListener('input', () => {
+    qIn.value = qIn.value.replace(/[\r\n]+/g, ' ');
+    enterHint.classList.toggle('on', qIn.value.trim().length > 0);
+    keySound(keyOf(ans.x + ans.w / 2, ans.y), me.id, false);
+    dirty = true;
+  });
+  qIn.addEventListener('keydown', e => {
+    if (!actx) { soundOn = true; initAudio(); }
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    if (qIn.value.trim()) enter();
+  });
+  // break the answer into lines of at most `w` characters (trailing spaces kept while typing)
+  function wrapAnswer(text, w) {
+    const lines = []; let line = '';
+    const words = text.split(' ');
+    words.forEach((word, i) => {
+      while (word.length > w) { if (line) { lines.push(line); line = ''; } lines.push(word.slice(0, w)); word = word.slice(w); }
+      if (line && line.length + 1 + word.length > w) { lines.push(line); line = word; } else line = i ? line + ' ' + word : word;
+    });
+    lines.push(line);
+    return lines;
+  }
+  // the intro: the sea, the answer so far (in my colour) and a blinking block after it
+  function drawIntro(z) {
+    ctx.fillStyle = PAL.bg; ctx.fillRect(0, 0, vw, vh);
+    const lines = wrapAnswer(qIn.value, ans.w), cw = CW * z, ch = CH * z;
+    ctx.font = `${FONT_PX * z}px ${FONT_MONO}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    lines.forEach((line, j) => [...line].forEach((c, i) => {
+      if (c === ' ' && !line.slice(i).trim()) return;
+      const p = toScreen(ans.x + i, ans.y + j);
+      ctx.globalAlpha = .86; ctx.fillStyle = PAL.back; ctx.fillRect(p.x, p.y, cw + .6, ch + .6);
+      ctx.globalAlpha = 1; ctx.fillStyle = PAL.human || me.color; ctx.fillText(c, p.x + cw / 2, p.y + ch / 2 + z); ctx.fillText(c, p.x + cw / 2 + .35 * z, p.y + ch / 2 + z);
+    }));
+    if (blink === 0) {
+      const last = lines[lines.length - 1], p = toScreen(ans.x + last.length, ans.y + lines.length - 1);
+      ctx.fillStyle = PAL.caret; ctx.fillRect(p.x + 1, p.y + 2, cw - 2, ch - 4);
+    }
+  }
+  function enter() {
+    const lines = wrapAnswer(qIn.value.replace(/\s+/g, ' ').trim(), ans.w), bw = Math.max(...lines.map(l => l.length)), bh = lines.length;
+    const x0 = ans.x, y0 = ans.y;
+    intro = false; live = true; soundOn = true; initAudio();
+    $('intro').classList.add('gone'); enterHint.classList.remove('on'); document.body.classList.remove('arriving');
+    setTimeout(() => { $('intro').hidden = true; }, 900);
+    // a little room around the answer: machine letters there are cleared away
+    const updates = {};
+    for (let y = -1; y <= bh + 1; y++) for (let x = -2; x <= bw + 1; x++) {
+      const key = keyOf(x0 + x, y0 + y), v = cells.get(key);
+      if (v && !isHuman(v)) { cellDel(key); updates[`cells/${key % COLS}_${(key / COLS) | 0}`] = null; }
+    }
+    // the answer, written where it was typed (spaces too, so no machine letter sits inside it)
+    lines.forEach((line, j) => [...line].forEach((ch, i) => {
+      const x = mod(x0 + i, COLS), y = mod(y0 + j, ROWS), v = { c: ch, k: me.color, o: me.id };
+      cellSet(y * COLS + x, v); updates[`cells/${x}_${y}`] = v;
+    }));
+    if (db) ref('').update(updates).catch(() => {});
+    keySound(keyOf(x0, y0), me.id, false);
+    caret = { x: x0, y: mod(y0 + bh + 1, ROWS), lineX: x0 };
+    setCaret(x0, caret.y);
+    ta.focus({ preventScroll: true });
+    startReveal(x0 + bw / 2, y0 + bh / 2);
+  }
+  // the land, then the text, comes up outward from the answer, over the whole world
+  function startReveal(cx, cy) {
+    const t0 = performance.now() + 900;
+    rv = { x: Math.round(cx), y: Math.round(cy), t0 };
+    reveal = new Map(); revealDrawn = t0;
+    revealEnd = t0 + Math.hypot(COLS / 2 / 1.6, ROWS / 2 * 1.4) * 75 + 500 + 550 + 120 * 45;
+  }
+  function stepReveal(now) {
+    if (!reveal) return;
+    if (now > revealEnd) { reveal = null; rv = null; dirty = true; return; }
+    dirty = true;
+  }
+
+  // ---- Dev panel (Ctrl+Shift+D): see the lean, try colours, fonts and settings, export them as JSON.
+  //      Changes are kept in this browser only (localStorage 'cg2-dev'); visitors never see them.
+  {
+    const hex6 = k => typeof k === 'string' && /^#[0-9a-f]{3}$/i.test(k) ? '#' + [...k.slice(1)].map(c => c + c).join('') : k;
+    const cssVar = (n, v) => document.documentElement.style.setProperty(n, v);
+    const FONTS = ['VT323', 'Silkscreen', 'Pixelify Sans', 'Press Start 2P', 'Space Mono', 'IBM Plex Mono', 'JetBrains Mono', 'DM Mono', 'Courier Prime', 'Major Mono Display', 'Menlo'];
+    const loaded = new Set(['VT323', 'Menlo']);
+    function loadFont(name) {
+      if (!loaded.has(name)) {
+        loaded.add(name);
+        const l = document.createElement('link'); l.rel = 'stylesheet';
+        l.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(name).replace(/%20/g, '+')}&display=swap`;
+        document.head.appendChild(l);
+      }
+      document.fonts.load(`21px "${name}"`).then(() => { dirty = true; }).catch(() => {});
+    }
+    // every setting: its default, and what changing it does
+    const C = (key, label, pal, css) => ({ key, label, group: 'Colours', type: 'color', def: hex6(PAL[pal]) ?? null, set: v => {
+      PAL[pal] = v; if (pal === 'bg') { PAL.back = v; cssVar('--ocean', v || ''); } if (css) cssVar(css, v || '');
+    } });
+    const uiCol = (key, label, css) => ({ key, label, group: 'Colours', type: 'color', def: hex6(getComputedStyle(document.documentElement).getPropertyValue(css).trim()), set: v => cssVar(css, v || '') });
+    const N = (group, key, label, def, min, max, step, set) => ({ key, label, group, type: 'range', def, min, max, step, set });
+    const B = (group, key, label, def, set) => ({ key, label, group, type: 'check', def, set });
+    const SETTINGS = [
+      { key: 'theme', label: 'Mode (reloads the page, colours reset)', group: 'Look', type: 'select', options: ['light', 'dark'], def: LIGHT ? 'light' : 'dark', set: () => {} },
+      { key: 'font', label: 'Font', group: 'Look', type: 'font', def: 'VT323', set: v => {
+        loadFont(v); FONT_MONO = `"${v}", ui-monospace, Menlo, monospace`;
+        cssVar('--font-mono', FONT_MONO); cssVar('--font-label', FONT_MONO); dirty = true;
+      } },
+      N('Look', 'fontSize', 'Letter size', 21, 10, 30, 1, v => { FONT_PX = v; }),
+      N('Look', 'fontDy', 'Letter height in its cell', 1, -6, 6, .5, v => { FONT_DY = v; }),
+      C('bg', 'Background', 'bg'),
+      C('human', 'Human text (when not in colour)', 'human'),
+      C('machine', 'Machine text', 'machine'),
+      C('cursor', 'Cursors', 'cursor'),
+      C('cursorEmpty', 'Empty part of my cursor', 'cursorEmpty'),
+      C('link', 'Link between humans', 'link'),
+      C('sugText', 'Autocomplete text', 'sugText'),
+      C('sugBox', 'Autocomplete boxes', 'sugBox'),
+      uiCol('uiText', 'Buttons: text and border', '--paper'),
+      uiCol('uiBg', 'Buttons: background', '--ink'),
+      N('Colours', 'vividS', 'Writers\' colours: saturation', VIVID_S, 0, 1, .01, v => { VIVID_S = v; colCache.clear(); }),
+      N('Colours', 'vividL', 'Writers\' colours: lightness', VIVID_L, .1, .9, .01, v => { VIVID_L = v; colCache.clear(); }),
+      N('Sight', 'sightR', 'Radius (world px)', LIGHT_R, 200, 2400, 20, v => { LIGHT_R = v; }),
+      N('Sight', 'sightFull', 'Opaque centre (share of radius)', LIGHT_FULL, 0, 1, .01, v => { LIGHT_FULL = v; }),
+      B('Sight', 'sightOff', 'See the whole map (no fade)', false, v => { devNoFade = v; }),
+      N('Pharmakon', 'seeBase', 'Share of messages seen at first', SEE_BASE, 0, 1, .01, v => { SEE_BASE = v; }),
+      N('Pharmakon', 'leanHand', 'Lean per letter by hand (→ human)', LEAN_HAND, 0, .05, .001, v => { LEAN_HAND = v; }),
+      N('Pharmakon', 'leanAuto', 'Lean per letter of autocomplete (→ machine)', LEAN_AUTO, 0, .05, .001, v => { LEAN_AUTO = v; }),
+      N('Ink', 'inkRegen', 'Ink back per second, waiting', INK_REGEN, 0, 5, .05, v => { INK_REGEN = v; }),
+      N('Ink', 'inkPerTab', 'Ink back per autocomplete letter', INK_PER_TAB, 0, 10, .5, v => { INK_PER_TAB = v; }),
+      N('Ink', 'suggestDelay', 'Autocomplete delay (ms)', SUGGEST_DELAY, 0, 3000, 50, v => { SUGGEST_DELAY = v; }),
+      B('Ink', 'infinite', 'Infinite ink', false, v => { devInfinite = v; findLinks(); }),
+      N('Link', 'warmIn', 'Colour comes back around a link in (ms)', WARM_IN, 500, 30000, 500, v => { WARM_IN = v; }),
+      N('Link', 'warmOut', 'Colour goes away in (ms)', WARM_OUT, 500, 30000, 500, v => { WARM_OUT = v; }),
+      N('Link', 'testMs', 'TEST: fake human stays (ms)', TEST_MS, 5000, 300000, 5000, v => { TEST_MS = v; }),
+      B('Interface', 'testBtn', 'Show the TEST button', true, v => { testBtn.style.visibility = v ? '' : 'hidden'; }),
+      B('Interface', 'zoomBtns', 'Show zoom and ? buttons', true, v => { $('zoom').style.visibility = v ? '' : 'hidden'; }),
+      B('Interface', 'hud', 'Show "you" when idle', true, v => { hud.style.visibility = v ? '' : 'hidden'; }),
+    ];
+    const byKey = new Map(SETTINGS.map(o => [o.key, o]));
+    const val = o => o.key in DEV ? DEV[o.key] : o.def;
+    const save = () => { try { localStorage.setItem('cg2-dev', JSON.stringify(DEV)); } catch (e) {} };
+    function change(o, v) {
+      if (v === o.def || (v === null && o.def === null)) delete DEV[o.key]; else DEV[o.key] = v;
+      if (o.key === 'theme') { for (const s of SETTINGS) if (s.type === 'color') delete DEV[s.key]; save(); location.reload(); return; }
+      o.set(v); save(); dirty = true;
+    }
+    for (const o of SETTINGS) if (o.key in DEV && o.key !== 'theme') o.set(DEV[o.key]);
+
+    // the panel
+    const box = document.createElement('div');
+    box.id = 'dev'; box.hidden = true;
+    box.innerHTML = `<div class="dh"><b>DEV</b><span>Ctrl+Shift+D</span><button type="button" data-a="close" title="Close">×</button></div>
+      <section><h3>Machine ↔ human</h3>
+        <div class="lean"><span>machine</span><div class="track"><i></i><b></b></div><span>human</span></div>
+        <div class="stat" data-s="lean"></div>
+        <input type="range" min="-1" max="1" step=".01" data-a="lean">
+        <div class="btns"><button type="button" data-lean="-1">machine</button><button type="button" data-lean="0">middle</button><button type="button" data-lean="1">human</button></div>
+        <div class="stat" data-s="ink"></div>
+        <input type="range" min="0" max="${INK_MAX}" step="1" data-a="ink">
+        <div class="stat" data-s="world"></div>
+      </section>
+      <div data-settings></div>
+      <section><h3>Export</h3>
+        <div class="btns"><button type="button" data-a="export">copy settings</button><button type="button" data-a="download">download .json</button></div>
+        <textarea spellcheck="false" placeholder="Settings appear here. Paste settings here and press apply."></textarea>
+        <div class="btns"><button type="button" data-a="import">apply JSON</button><button type="button" data-a="reset">reset all</button></div>
+        <div class="stat" data-s="msg"></div>
+      </section>`;
+    document.body.appendChild(box);
+    const host = box.querySelector('[data-settings]');
+    const inputs = new Map();
+    let group = null, sec = null;
+    for (const o of SETTINGS) {
+      if (o.group !== group) { group = o.group; sec = document.createElement('section'); sec.innerHTML = `<h3>${group}</h3>`; host.appendChild(sec); }
+      const row = document.createElement('label'); row.className = 'row ' + o.type;
+      const v = val(o);
+      if (o.type === 'range') {
+        row.innerHTML = `<span>${o.label}</span><output></output><input type="range" min="${o.min}" max="${o.max}" step="${o.step}">`;
+        const inp = row.querySelector('input'), out = row.querySelector('output');
+        const show = x => { inp.value = x; out.textContent = +(+x).toFixed(4); };
+        show(v); inp.addEventListener('input', () => { show(inp.value); change(o, +inp.value); });
+        inputs.set(o.key, show);
+      } else if (o.type === 'check') {
+        row.innerHTML = `<input type="checkbox"><span>${o.label}</span>`;
+        const inp = row.querySelector('input'); inp.checked = v;
+        inp.addEventListener('change', () => change(o, inp.checked));
+        inputs.set(o.key, x => { inp.checked = x; });
+      } else if (o.type === 'color') {
+        row.innerHTML = `<span>${o.label}</span><em></em><input type="color"><button type="button" title="Back to default">↺</button>`;
+        const inp = row.querySelector('input'), em = row.querySelector('em');
+        const show = x => { inp.value = x || '#888888'; em.textContent = x ? x : 'auto'; };
+        show(v);
+        inp.addEventListener('input', () => { show(inp.value); change(o, inp.value); });
+        row.querySelector('button').addEventListener('click', e => { e.preventDefault(); show(o.def); change(o, o.def); });
+        inputs.set(o.key, show);
+      } else if (o.type === 'select') {
+        row.innerHTML = `<span>${o.label}</span><select>${o.options.map(x => `<option>${x}</option>`).join('')}</select>`;
+        const inp = row.querySelector('select'); inp.value = v;
+        inp.addEventListener('change', () => change(o, inp.value));
+        inputs.set(o.key, x => { inp.value = x; });
+      } else if (o.type === 'font') {
+        row.innerHTML = `<span>${o.label}</span><select>${FONTS.map(x => `<option>${x}</option>`).join('')}<option value="">other Google font…</option></select><input type="text" placeholder="exact Google Fonts name">`;
+        const inp = row.querySelector('select'), other = row.querySelector('input');
+        const show = x => { const known = FONTS.includes(x); inp.value = known ? x : ''; other.hidden = known; other.value = known ? '' : x; };
+        show(v);
+        inp.addEventListener('change', () => { if (inp.value) { show(inp.value); change(o, inp.value); } else { other.hidden = false; other.focus(); } });
+        other.addEventListener('change', () => { const x = other.value.trim(); if (x) change(o, x); });
+        inputs.set(o.key, show);
+      }
+      sec.appendChild(row);
+    }
+
+    // export: every value, changed or not, so it can be read and sent as is
+    const snapshot = () => { const out = { project: 'Common Ground v2', exported: new Date().toISOString() }; for (const o of SETTINGS) out[o.key] = val(o); return JSON.stringify(out, null, 2); };
+    const ta2 = box.querySelector('textarea'), msg = box.querySelector('[data-s="msg"]');
+    const say = t => { msg.textContent = t; };
+    const leanIn = box.querySelector('[data-a="lean"]'), inkIn = box.querySelector('[data-a="ink"]');
+    leanIn.addEventListener('input', () => { lean = +leanIn.value; saveInk(); dirty = true; });
+    inkIn.addEventListener('input', () => { ink = +inkIn.value; saveInk(); dirty = true; });
+    box.addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.lean !== undefined) { lean = +b.dataset.lean; saveInk(); dirty = true; return; }
+      const a = b.dataset.a;
+      if (a === 'close') toggle(false);
+      else if (a === 'export') { ta2.value = snapshot(); ta2.select(); (navigator.clipboard ? navigator.clipboard.writeText(ta2.value) : Promise.reject()).then(() => say('Copied. Paste it to Claude.'), () => { document.execCommand('copy'); say('Copied (or select the text and copy it).'); }); }
+      else if (a === 'download') { const u = URL.createObjectURL(new Blob([snapshot()], { type: 'application/json' })); const l = document.createElement('a'); l.href = u; l.download = 'common-ground-settings.json'; l.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); say('Downloaded.'); }
+      else if (a === 'import') {
+        let j; try { j = JSON.parse(ta2.value); } catch (err) { say('Not valid JSON.'); return; }
+        const theme = j.theme && j.theme !== val(byKey.get('theme'));
+        for (const [k, v] of Object.entries(j)) { const o = byKey.get(k); if (!o || k === 'theme') continue; if (v === o.def) delete DEV[k]; else DEV[k] = v; if (!theme) { o.set(v); inputs.get(k)?.(v); } }
+        if (theme) { DEV.theme = j.theme; save(); location.reload(); return; }
+        save(); dirty = true; say('Applied.');
+      }
+      else if (a === 'reset') { try { localStorage.removeItem('cg2-dev'); } catch (err) {} location.reload(); }
+    });
+
+    // live numbers, while the panel is open
+    const st = k => box.querySelector(`[data-s="${k}"]`);
+    const marker = box.querySelector('.track b'), fill = box.querySelector('.track i');
+    let frames = 0, fpsAt = performance.now(), fps = 0, loop = 0;
+    function tick(t) {
+      frames++;
+      if (t - fpsAt > 500) { fps = Math.round(frames * 1000 / (t - fpsAt)); frames = 0; fpsAt = t; }
+      const u = (lean + 1) / 2;
+      marker.style.left = `${u * 100}%`;
+      fill.style.left = `${Math.min(u, .5) * 100}%`; fill.style.width = `${Math.abs(u - .5) * 100}%`;
+      st('lean').textContent = `lean ${lean >= 0 ? '+' : ''}${lean.toFixed(3)} · I see ${Math.round(humanSeen() * 100)}% of human messages, ${Math.round(machineSeen() * 100)}% of machine messages`;
+      st('ink').textContent = `ink ${inkFree ? '∞ (linked)' : Math.floor(ink) + ' / ' + INK_MAX}`;
+      let humans = 0; for (const id of cursors.keys()) if (!machineIds.has(id)) humans++;
+      st('world').textContent = `${fps} fps · ${cells.size} letters · ${humans} other cursor(s) · ${links.length} link(s)`;
+      if (document.activeElement !== leanIn) leanIn.value = lean;
+      if (document.activeElement !== inkIn) inkIn.value = ink;
+      loop = box.hidden ? 0 : requestAnimationFrame(tick);
+    }
+    function toggle(on) {
+      box.hidden = !on;
+      if (on && !loop) loop = requestAnimationFrame(tick);
+      if (!on && live) ta.focus({ preventScroll: true });
+    }
+    addEventListener('keydown', e => {
+      if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); e.stopPropagation(); toggle(box.hidden); }
+      else if (e.key === 'Escape' && !box.hidden && box.contains(document.activeElement)) toggle(false);
+    }, true);
+  }
+})();
+</script>
+</body>
+</html>

@@ -83,12 +83,12 @@ body{background:var(--bg); color:var(--ink); font-family:var(--font-mono); font-
   <!--
     To add a project:
     1. Create a folder named YY-MM-DD-name with an index.html inside.
-    2. Copy the Common Ground <li> below, put it at the top of the list and change the link, title and icon.
+    2. Copy the Présentation <li> below, put it at the top of the list and change the link, title and icon.
     Older experiments live in test/ and are listed in the "test" window below.
   -->
   <ul class="desktop">
     <li>
-      <a class="icon" href="26-10-22-Common-Ground/" title="A shared map where humans and bots write side by side; human writing makes the machine text decay.">
+      <button class="icon" type="button" data-window="common-ground" title="A shared map where humans and bots write side by side; human writing makes the machine text decay.">
         <svg viewBox="0 0 56 56" aria-hidden="true">
           <rect x="4" y="4" width="48" height="48" rx="6" fill="#1238c9" stroke="#4a6cf0"/>
           <path d="M12 34l6-8 5 4 7-10 5 6 4-3 5 11z" fill="#000" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/>
@@ -98,7 +98,7 @@ body{background:var(--bg); color:var(--ink); font-family:var(--font-mono); font-
           <rect x="37" y="39" width="3" height="5" fill="#5fe0c8"/>
         </svg>
         <span class="label">Common Ground</span>
-      </a>
+      </button>
     </li>
     <li>
       <a class="icon" href="26-11-28-Pr%C3%A9sentation-v02/" title="The Common Ground class presentation (V02, with FCut), written live by a human cursor while the bots demonstrate each line. ← → to navigate, F for fullscreen.">
@@ -156,6 +156,30 @@ body{background:var(--bg); color:var(--ink); font-family:var(--font-mono); font-
     </div>
     <article class="note" tabindex="0"><p class="status">loading…</p></article>
     <div class="notebar"><span>process/readme.md</span><span class="lines"></span></div>
+  </section>
+
+  <section class="window" id="common-ground" role="dialog" aria-labelledby="common-ground-title" hidden>
+    <div class="titlebar">
+      <button class="close" type="button" aria-label="Close"></button>
+      <span class="title" id="common-ground-title">Common Ground</span>
+    </div>
+    <ul class="versions">
+      <li>
+        <a href="26-10-22-Common-Ground/v2/">
+          <span class="v">v2</span>
+          <span>Common Ground</span>
+          <span class="date">2026-12-02</span>
+        </a>
+      </li>
+      <li>
+        <a href="26-10-22-Common-Ground/">
+          <span class="v">v1</span>
+          <span>Common Ground</span>
+          <span class="date">2026-10-22</span>
+        </a>
+      </li>
+    </ul>
+    <div class="count"></div>
   </section>
 
   <section class="window" id="test" role="dialog" aria-labelledby="test-title" hidden>
