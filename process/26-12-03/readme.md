@@ -30,3 +30,16 @@
 - Est-ce que les fonctionnalités sont immédiatement compréhensibles ?
 - Faire des tests avec des gens n'ayant jamais vu le projet, sans rien leur dire, puis leur poser des questions sur la façon dont ils/elles comprennent les fonctionnalités.
 - Peut-être ajouter des éléments (labels) qui expliquent simplement comment fonctionnent certains éléments.
+
+### Interface
+
+- [Prestige Elite](https://fonts.adobe.com/fonts/prestige-elite) --> font
+- Voir des fonts style machine à écrire.
+- [Courier Prime](https://fonts.google.com/specimen/Courier+Prime?preview.script=Latn)
+- Il serait bien d'utiliser une font pour les robots (quand on est un robot) et une autre pour les humains.
+- Tooltip :
+    - montre le niveau d'encre ;
+    - donne des infos sur le/la user ou les autres ;
+    - pseudo ?
+- Retirer le « you » en bas à gauche.
+- Tester sans le brouillard.
