@@ -75,6 +75,8 @@ body{background:var(--bg); color:var(--ink); font-family:var(--font-mono); font-
 .note li{padding-left:16px; text-indent:-16px}
 .note li::before{content:"- "; color:var(--muted)}
 .note li.sub{padding-left:32px; text-indent:-16px}
+.note li[data-n]{padding-left:22px; text-indent:-22px}
+.note li[data-n]::before{content:attr(data-n) " "}
 .note p{margin:0 0 10px}
 .note hr{border:0; border-top:1px dashed var(--line); margin:18px 0}
 .note a{color:#8fb0ff}
@@ -107,6 +109,22 @@ body{background:var(--bg); color:var(--ink); font-family:var(--font-mono); font-
       </button>
     </li>
     <li>
+      <a class="icon" href="26-12-10-Pr%C3%A9sentation-v03/" title="The final WIP presentation of 2026-12-17 (up to date with Common Ground V2): typed live by a human cursor whose ink runs out, while the bots and people show each rule. ← → to navigate, F for fullscreen.">
+        <svg viewBox="0 0 56 56" aria-hidden="true">
+          <rect x="4" y="8" width="48" height="32" rx="3" fill="#fff" stroke="#8a8a96"/>
+          <rect x="10" y="15" width="22" height="4" fill="#000"/>
+          <rect x="33" y="14" width="4" height="6" fill="#dcdde0" stroke="#000"/>
+          <rect x="33" y="18" width="4" height="2" fill="#000"/>
+          <rect x="10" y="24" width="14" height="2" fill="#4a4a4a"/>
+          <rect x="27" y="24" width="16" height="2" fill="#aa4682"/>
+          <rect x="10" y="30" width="20" height="2" fill="#4a4a4a" opacity=".6"/>
+          <rect x="33" y="29" width="9" height="4" fill="#b84a45"/>
+          <path d="M28 40v6M20 50l8-4 8 4" fill="none" stroke="#8a8a96" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="label">présentation 26.12.17</span>
+      </a>
+    </li>
+    <li>
       <a class="icon" href="26-11-28-Pr%C3%A9sentation-v02/" title="The Common Ground class presentation (V02, with FCut), written live by a human cursor while the bots demonstrate each line. ← → to navigate, F for fullscreen.">
         <svg viewBox="0 0 56 56" aria-hidden="true">
           <rect x="4" y="8" width="48" height="32" rx="3" fill="#1238c9" stroke="#4a6cf0"/>
@@ -118,7 +136,7 @@ body{background:var(--bg); color:var(--ink); font-family:var(--font-mono); font-
           <rect x="33" y="30" width="9" height="2" fill="#5fe0c8"/>
           <path d="M28 40v6M20 50l8-4 8 4" fill="none" stroke="#8a8a96" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
-        <span class="label">Présentation</span>
+        <span class="label">Présentation V02</span>
       </a>
     </li>
     <li>
@@ -269,8 +287,8 @@ for (const icon of document.querySelectorAll('[data-window]')) {
 // The notepad reads every entry in process/ (one folder per date, newest first),
 // so it always shows the current notes. To add an entry: create process/YY-MM-DD/readme.md
 // and put its folder name at the top of this list.
-const NOTES = ['26-12-03', '26-11-19'];
-// A tiny Markdown reader: headings, rules, lists (one level of indent), images, links, bold, italics, paragraphs.
+const NOTES = ['26-12-10', '26-12-03', '26-11-19'];
+// A tiny Markdown reader: headings, rules, lists (- or 1., one level of indent), images, links, bold, italics, paragraphs.
 let notesLoaded = false;
 async function loadNotes() {
   if (notesLoaded) return;
@@ -302,7 +320,7 @@ function renderMarkdown(md) {
   const out = [];
   let para = [], list = [];
   const flush = () => {
-    if (list.length) { out.push('<ul>' + list.map(([d, l]) => `<li${d ? ' class="sub"' : ''}>` + inline(l) + '</li>').join('') + '</ul>'); list = []; }
+    if (list.length) { out.push('<ul>' + list.map(([d, l, n]) => `<li${d ? ' class="sub"' : ''}${n ? ` data-n="${n}."` : ''}>` + inline(l) + '</li>').join('') + '</ul>'); list = []; }
     if (para.length) out.push('<p>' + para.map(inline).reduce((a, l) => a + (/<br>$/.test(a) ? ' ' : '<br>') + l) + '</p>'); para = [];
   };
   for (const raw of md.split('\n')) {
@@ -312,7 +330,7 @@ function renderMarkdown(md) {
     if (!line) flush();
     else if (/^(<hr\s*\/?>|-{3,}|\*{3,})$/.test(line)) { flush(); out.push('<hr>'); }
     else if ((m = line.match(/^(#{1,6})\s+(.*)$/))) { flush(); const h = Math.min(3, m[1].length); out.push(`<h${h}>${inline(m[2])}</h${h}>`); }
-    else if ((m = line.match(/^[-*]\s+(.*)$/))) { if (para.length) { const l = list; list = []; flush(); list = l; } list.push([deep, m[1]]); }
+    else if ((m = line.match(/^(?:[-*]|(\d+)\.)\s+(.*)$/))) { if (para.length) { const l = list; list = []; flush(); list = l; } list.push([deep, m[2], m[1]]); }
     else { if (list.length) { const p = para; para = []; flush(); para = p; } para.push(line); }
   }
   flush();

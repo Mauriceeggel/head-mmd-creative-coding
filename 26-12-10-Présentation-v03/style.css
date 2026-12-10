@@ -1,0 +1,208 @@
+/* Common Ground — presentation V03, in the look of the V2 prototype:
+   a white ground, black human writing, grey machine writing, three typefaces that follow the lean */
+:root {
+	--bg: #fff;
+	--ink: #000;
+	--machine: #4a4a4a;
+	--backing: rgba(255, 255, 255, .86);
+	--tip: #b84a45;          /* the "tab" of the autocomplete, "Ink low !" */
+	--htext: #000;           /* the presenter's letters: black, in colour when leaning human (set by the script) */
+	--cur: #000;             /* the presenter's cursor */
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+	margin: 0;
+	height: 100%;
+	overflow: hidden;
+	background: var(--bg);
+	color: var(--ink);
+	font-family: "Space Mono", ui-monospace, Menlo, monospace;
+	cursor: none;
+}
+
+/* the three typefaces: machine (left), in between (middle), human (right) */
+.f0 { font-family: "Pixelify Sans", ui-monospace, monospace; }
+.f1 { font-family: "Space Mono", ui-monospace, monospace; }
+.f2 { font-family: "prestige-elite-std", "Courier Prime", ui-monospace, monospace; }
+
+/* ---- presentation text (human) */
+#main {
+	position: fixed;
+	left: 7vw;
+	right: 7vw;
+	top: 50%;
+	transform: translateY(-50%);
+	z-index: 5;
+	--fit: 1;
+	color: var(--htext);
+}
+
+.line {
+	display: block;
+	margin: 0 0 .25em;
+	white-space: pre-wrap;
+}
+
+.line .done {
+	background: var(--backing);
+	box-shadow: 0 0 0 3px var(--backing);
+}
+.line .done:empty { box-shadow: none; background: none; }
+.line .rest { visibility: hidden; }
+
+.q, .title { text-transform: uppercase; }
+.q { font-size: calc(clamp(30px, 4.2vw, 86px) * var(--fit)); line-height: 1.2; margin-bottom: .4em; }
+.a { font-size: calc(clamp(17px, 2vw, 40px) * var(--fit)); line-height: 1.35; }
+.line.a { margin-bottom: .4em; }
+.title { font-size: calc(clamp(40px, 7.4vw, 150px) * var(--fit)); line-height: 1.1; margin-bottom: .25em; }
+.sub { font-size: calc(clamp(18px, 2.2vw, 44px) * var(--fit)); margin-bottom: .5em; }
+.url { font-size: calc(clamp(16px, 2.1vw, 42px) * var(--fit)); line-height: 1.2; word-break: break-all; }
+.small { font-size: calc(clamp(15px, 1.6vw, 32px) * var(--fit)); margin-bottom: .6em; color: var(--machine); }
+.kick {
+	font-size: calc(clamp(13px, 1.1vw, 22px) * var(--fit));
+	letter-spacing: .08em;
+	text-transform: uppercase;
+	margin-bottom: 1em;
+	color: var(--machine);
+}
+/* the autocomplete after the presenter's cursor: the rest of the line in grey boxes, then a red "tab" */
+.line .sug { background: #eceef1; color: #9a9fa8; margin-left: .15em; }
+.line .tab {
+	display: inline-block;
+	margin-left: .4em;
+	padding: .05em .4em;
+	font-size: .55em;
+	vertical-align: .25em;
+	background: var(--tip);
+	color: #fff;
+	text-transform: none;
+	letter-spacing: 0;
+}
+/* the items of a list (sound design) */
+.li { font-size: calc(clamp(17px, 2vw, 40px) * var(--fit)); line-height: 1.3; padding-left: 1.4em; }
+
+/* ---- the presenter's cursor: a box that is its ink, emptied from the top */
+.cursor {
+	position: relative;
+	display: inline-block;
+	width: .58em;
+	height: .95em;
+	vertical-align: -.12em;
+	margin-left: .06em;
+	border: 2px solid var(--cur);
+	background: #dcdde0;
+}
+.cursor .fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--cur); }
+.cursor.full { background: none; }
+.cursor.blink { animation: blink 1.06s steps(1) infinite; }
+.cursor.off { visibility: hidden; }                     /* nearly empty: the blink's dark beat */
+.cursor svg { position: absolute; inset: -2px; width: calc(100% + 4px); height: calc(100% + 4px); display: none; overflow: visible; }
+.cursor.cross svg { display: block; }
+.cursor .tip {
+	position: absolute;
+	left: calc(100% + 4px);
+	bottom: calc(100% + 4px);
+	white-space: nowrap;
+	font-family: "Space Mono", ui-monospace, monospace;
+	font-size: clamp(12px, 1vw, 18px);
+	line-height: 1;
+	padding: 4px 7px;
+	background: var(--tip);
+	color: #fff;
+	text-transform: none;
+	letter-spacing: 0;
+	display: none;
+}
+.cursor.low .tip { display: block; visibility: visible; }
+@keyframes blink { 50% { opacity: 0; } }
+
+/* ---- bots: grey machine text on a pale backing, like labels on a map */
+#bots { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
+.bot {
+	position: absolute;
+	font-size: clamp(11px, .85vw, 17px);
+	line-height: 1.2;
+	white-space: pre;
+	color: var(--machine);
+	transition: opacity 1.2s, color .4s;
+}
+.bot .bl { display: block; width: max-content; background: var(--backing); }
+.bot .g { opacity: .7; }
+.bot .bcur { display: inline-block; width: .55em; height: .95em; vertical-align: -.12em; border: 2px solid var(--machine); }
+.bot .bcur.blink { animation: blink 1.06s steps(1) infinite; }
+.bot.dead { opacity: 0 !important; }
+.bot.hidden { opacity: 0; }
+
+/* ---- other people: their cursors (with their ink), their text, the autocomplete */
+#fx { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
+#people { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+.person { position: absolute; border: 2px solid; background: #dcdde0; }
+.person .fill { position: absolute; left: 0; right: 0; bottom: 0; }
+.ptext {
+	position: absolute;
+	font-size: clamp(11px, .85vw, 17px);
+	line-height: 1.2;
+	white-space: pre;
+	background: var(--backing);
+}
+.ptext .s { background: #eceef1; color: #9a9fa8; }            /* the suggestion: grey boxes */
+.ptext .tab {
+	display: inline-block;
+	margin-left: .4em;
+	padding: 0 .35em;
+	font-size: .75em;
+	vertical-align: .1em;
+	background: var(--tip);
+	color: #fff;
+}
+
+/* ---- sight: everything far from the middle of the screen fades to white */
+#fog {
+	position: fixed;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	z-index: 4;
+	pointer-events: none;
+	image-rendering: pixelated;
+	opacity: 0;
+	transition: opacity 1.4s;
+}
+#fog.on { opacity: 1; }
+
+/* ---- machine ↔ human */
+#lean {
+	position: fixed;
+	left: 50%;
+	bottom: 16px;
+	transform: translateX(-50%);
+	z-index: 6;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	font-size: 14px;
+	letter-spacing: .06em;
+	text-transform: uppercase;
+	opacity: 0;
+	transition: opacity 1s;
+}
+#lean.on { opacity: 1; }
+#lean .track { position: relative; width: 220px; height: 10px; border: 1.5px solid #000; background: #fff; }
+#lean .track::after { content: ""; position: absolute; left: 50%; top: -4px; bottom: -4px; border-left: 1.5px solid #000; }
+#lean i { position: absolute; top: 0; bottom: 0; background: #000; }
+#lean b { position: absolute; top: -6px; width: 4px; height: 19px; margin-left: -2px; background: var(--tip); }
+
+/* ---- corners */
+#count, #hint {
+	position: fixed;
+	z-index: 6;
+	bottom: 14px;
+	font-size: 14px;
+	letter-spacing: .06em;
+	color: var(--machine);
+}
+#count { right: 18px; }
+#hint { left: 18px; transition: opacity 1s; }
+#hint.gone { opacity: 0; }
