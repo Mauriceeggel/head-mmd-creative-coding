@@ -7,7 +7,7 @@
 <meta name="description" content="A shared map anyone can write on, swarming with machine text. Only what humans write holds still; where they write, the machine text decays.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&family=Pixelify+Sans&family=Space+Mono&family=Courier+Prime&display=swap">
 <style>
 /*
   One full-screen canvas draws the world, bottom to top:
@@ -20,8 +20,9 @@
   --ink:#000;
   --paper:#fff;
   --red:#ff2a1a;
-  --font-mono:"VT323", ui-monospace, Menlo, Consolas, monospace;
-  --font-label:"VT323", ui-monospace, monospace;
+  --tip:#b84a45;                /* tooltips and the autocomplete's "tab": a soft red, white text */
+  --font-mono:"Space Mono", ui-monospace, Menlo, Consolas, monospace;   /* follows the lean, set by the script */
+  --font-label:"Space Mono", ui-monospace, monospace;
   color-scheme:light;
 }
 /* v2 light mode: white ground, black writing. Remove class="light" from <html> to go back to dark mode. */
@@ -45,12 +46,18 @@ body{background:var(--ocean); color:var(--paper); font-family:var(--font-mono)}
 #hud.idle .row{opacity:1; transition:opacity 1.2s}
 #zoom{position:fixed; right:16px; bottom:14px; z-index:20; display:flex; gap:6px}
 #zoom button{font:inherit; font-size:20px; width:36px; height:36px; color:var(--paper); background:var(--ink); border:1px solid var(--paper); cursor:pointer; display:grid; place-items:center; padding:0}
+#homeBtn svg{width:20px; height:20px; display:block}
+/* tooltips: right away, just above the button and a little to its left */
+#zoom button{position:relative}
+#zoom button[data-tip]::after{content:attr(data-tip); position:absolute; right:40%; bottom:calc(100% + 6px); white-space:nowrap;
+  background:var(--tip); color:#fff; font-size:16px; line-height:1; padding:5px 8px; pointer-events:none; opacity:0}
+#zoom button[data-tip]:hover::after, #zoom button[data-tip]:focus-visible::after{opacity:1}
 #infoBtn .q{display:grid; place-items:center; width:22px; height:22px; border:2px solid currentColor; border-radius:50%; font-size:18px; line-height:1; padding-bottom:3px}   /* VT323 sits low: lift the ? into the middle */
 /* About: a text on the sea, in the middle of the screen; a click anywhere outside it closes it */
 #about{position:fixed; inset:0; z-index:30; display:grid; place-items:center; padding:16px}
 #about[hidden]{display:none}
 #about .box{width:min(620px, 100%); max-height:calc(100vh - 32px); overflow:auto; background:rgba(0,0,0,.9); border:1.5px solid var(--paper); padding:clamp(18px, 4vw, 34px); font-size:clamp(20px, 2.2vw, 26px); line-height:1.2; color:var(--paper)}
-#about p{margin:0 0 .9em}
+#about p{margin:0 0 .9em; text-align:justify; hyphens:auto; -webkit-hyphens:auto}
 #about p:last-child{margin:0}
 
 #zoom button:hover{background:#222}
@@ -122,7 +129,8 @@ body.arriving #hud, body.arriving #zoom, body.arriving #testBtn{display:none}
 <div id="zoom">
   <button id="zin" type="button" aria-label="Zoom in">+</button>
   <button id="zout" type="button" aria-label="Zoom out">−</button>
-  <button id="infoBtn" type="button" aria-label="About this project" title="About" aria-expanded="false" aria-controls="about"><span class="q" aria-hidden="true">?</span></button>
+  <button id="homeBtn" type="button" aria-label="Back to my cursor" data-tip="Back to my cursor"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="5" width="8" height="10"/><path d="M10 0v4M10 16v4M0 10h5M15 10h5"/></svg></button>
+  <button id="infoBtn" type="button" aria-label="About this project" data-tip="About" aria-expanded="false" aria-controls="about"><span class="q" aria-hidden="true">?</span></button>
 </div>
 
 <div id="about" hidden>
@@ -165,17 +173,48 @@ const FIREBASE_CONFIG = {
   const CW = 11, CH = 20;                // px of world per character cell
   const COLS = 384, ROWS = 208;          // COLS a multiple of 8 and ROWS even, so the field below tiles exactly
   const WORLD_W = COLS * CW, WORLD_H = ROWS * CH;
-  let FONT_MONO = '"VT323", ui-monospace, Menlo, monospace';
+  // fonts (v2): the letters change with my lean. Machine on the left, in between in the middle, human on
+  // the right; between two stages each letter takes one font or the other, more and more of the next one.
+  const FONTS = ['VT323', 'Silkscreen', 'Pixelify Sans', 'Press Start 2P', 'Space Mono', 'IBM Plex Mono', 'JetBrains Mono', 'DM Mono', 'Courier Prime', 'Prestige Elite', 'Major Mono Display', 'Menlo'];
+  // Fonts that live on Adobe Fonts, not Google: their CSS name, and a Google font shown while they are missing.
+  // They load from the Adobe Fonts web project whose ID is ADOBE_KIT (fonts.adobe.com → Web projects).
+  const ADOBE_KIT = '';
+  const ADOBE = { 'Prestige Elite': { family: 'prestige-elite-std', fallback: 'Courier Prime' } };
+  const fontStack = name => (ADOBE[name] ? `"${ADOBE[name].family}", "${ADOBE[name].fallback}"` : `"${name}"`) + ', ui-monospace, Menlo, monospace';
+  const fontsLoaded = new Set(['VT323', 'Pixelify Sans', 'Space Mono', 'Courier Prime', 'Menlo']);   // the first four come with the page
+  function addCss(href) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.appendChild(l); }
+  function loadFont(name) {
+    const a = ADOBE[name];
+    if (a) {
+      loadFont(a.fallback);
+      if (!ADOBE_KIT) { console.warn(`${name} needs an Adobe Fonts kit (ADOBE_KIT); showing ${a.fallback} instead.`); return; }
+      if (!fontsLoaded.has(name)) { fontsLoaded.add(name); addCss(`https://use.typekit.net/${ADOBE_KIT}.css`); }
+      document.fonts.load(`21px "${a.family}"`).then(() => { dirty = true; }).catch(() => {});
+      return;
+    }
+    if (!fontsLoaded.has(name)) {
+      fontsLoaded.add(name);
+      addCss(`https://fonts.googleapis.com/css2?family=${encodeURIComponent(name).replace(/%20/g, '+')}&display=swap`);
+    }
+    document.fonts.load(`21px "${name}"`).then(() => { dirty = true; }).catch(() => {});
+  }
+  const STAGE_FONTS = ['Pixelify Sans', 'Space Mono', 'Prestige Elite'];   // machine, in between, human (dev panel: Look)
+  let STAGE_STACKS = STAGE_FONTS.map(fontStack);
+  STAGE_FONTS.forEach(loadFont);
+  function setStageFont(i, name) { STAGE_FONTS[i] = name; STAGE_STACKS[i] = fontStack(name); loadFont(name); dirty = true; }
+  // the two fonts around my lean, and the share of letters in the second one (0..1)
+  const fontMix = () => lean < 0 ? { a: STAGE_STACKS[0], b: STAGE_STACKS[1], t: 1 + lean } : { a: STAGE_STACKS[1], b: STAGE_STACKS[2], t: lean };
+  let FONT_MONO = STAGE_STACKS[1];       // the font that has most of the letters: the cursor's suggestion, the intro and the page use it
   let FONT_PX = 21, FONT_DY = 1;        // size of the letters (world px) and how far down they sit in their cell
   // colours of what the canvas draws, for each mode (the page's own colours are CSS variables)
   const LIGHT = document.documentElement.classList.contains('light');
   const PAL = LIGHT ? {
     bg: '#fff', back: '#fff', human: '#000000', machine: '#4a4a4a', cursor: '#000000', cursorEmpty: '#dcdde0', flash: '#000',
-    sugBox: '#eceef1', sugText: '#9a9fa8', tabBox: '#e4e6ea', tabText: '#6b7078', sel: 'rgba(0,0,0,.08)', selLine: '#000',
+    sugBox: '#eceef1', sugText: '#9a9fa8', tabBox: '#b84a45', tabText: '#fff', sel: 'rgba(0,0,0,.08)', selLine: '#000',
     link: '#000000', pulse: '#9a9fa8', decayTo: 205, caret: '#000',
   } : {
     bg: '#000', back: '#000', human: null, machine: null, cursor: null, cursorEmpty: '#2b2d33', flash: '#fff',
-    sugBox: '#4a4e57', sugText: '#c9ced6', tabBox: '#000', tabText: '#e6e9ee', sel: 'rgba(255,255,255,.12)', selLine: '#fff',
+    sugBox: '#4a4e57', sugText: '#c9ced6', tabBox: '#b84a45', tabText: '#fff', sel: 'rgba(255,255,255,.12)', selLine: '#fff',
     link: null, pulse: '#fff', decayTo: null, caret: '#fff',
   };
   const ZMIN = .6, ZMAX = 3.2;           // you can step back a little, never far
@@ -372,7 +411,11 @@ const FIREBASE_CONFIG = {
       for (const c of charges) if (Math.abs(wdelta(c.x - a.x, COLS)) <= CROWD_W && Math.abs(wdelta(c.y - a.y, ROWS)) <= CROWD_H) charge = Math.max(charge, c.v / CHARGE_MAX);
       links.push({ a, b, charge: Math.min(1, charge) });
     }
-    inkFree = devInfinite || live && links.some(l => l.a.id === me.id || l.b.id === me.id);
+    const mine = links.filter(l => l.a.id === me.id || l.b.id === me.id);
+    inkFree = devInfinite || live && mine.length > 0;
+    // linked to a real human (not the TEST button's fake one, which only exists on this screen):
+    // only then is what I write saved in colour for good
+    linkedReal = live && mine.some(l => !String(l.a.id === me.id ? l.b.id : l.a.id).startsWith('test-'));
     // the colour that grows around each link, slowly
     linkedIds.clear();
     for (const e of linkWarm.values()) e.live = false;
@@ -611,11 +654,16 @@ const FIREBASE_CONFIG = {
     if (list) for (const pc of list) if (mod(x - pc.x, COLS) <= pc.w + 1 && mod(y - pc.y, ROWS) <= pc.h) return seenOf(pc.hk);
     if (typeof o === 'string' && o.startsWith('native')) return seenOf(strHash(o));
     const same = (cx, cy) => { const v = cells.get(keyOf(cx, cy)); return v && v.o === o; };
+    // walk back to where the line begins, however long it is, so the same line always finds the same
+    // start whatever part of it is on screen (it used to stop after 80 cells, and a long line then got
+    // a different number, shown or hidden, at each zoom or pan). A line that goes all the way round
+    // the world has no start: it is anchored at column 0.
     const startOf = (cx, cy) => {
-      for (let i = 0; i < 80; i++) {
-        if (same(cx - 1, cy)) cx--; else if (same(cx - 2, cy)) cx -= 2; else break;
+      let walked = 0;
+      while (walked < COLS) {
+        if (same(cx - 1, cy)) { cx--; walked++; } else if (same(cx - 2, cy)) { cx -= 2; walked += 2; } else break;
       }
-      return cx;
+      return walked >= COLS ? 0 : mod(cx, COLS);
     };
     let sx = startOf(x, y), sy = y;
     for (let up = 0; up < 8; up++) {
@@ -697,12 +745,19 @@ const FIREBASE_CONFIG = {
       ctx.fillStyle = PAL.back;
       ctx.fillRect((x * CW - cam.x) * z, (y * CH - cam.y) * z, cw * gap + .6, ch + .6);
     }
-    ctx.font = `${FONT_PX * z}px ${FONT_MONO}`;
+    // the font follows my lean: between two stages, each letter keeps its own font (a fixed number per
+    // cell against the share), so the mix grows letter by letter; drawn in two passes, one per font
+    const mix = fontMix(), both = !far && mix.t > 0 && mix.t < 1;
+    const main = mix.t < .5 ? mix.a : mix.b;
+    if (main !== FONT_MONO) { FONT_MONO = main; document.documentElement.style.setProperty('--font-mono', main); document.documentElement.style.setProperty('--font-label', main); }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const tick = now / 380, bo = .35 * z;   // bo: letters drawn twice, a hair apart, a little bolder
     const ft = (t, x, y) => { ctx.fillText(t, x, y); ctx.fillText(t, x + bo, y); };
+    for (let pass = 0; pass < (both ? 2 : 1); pass++) {
+    ctx.font = `${FONT_PX * z}px ${both ? (pass ? mix.b : mix.a) : mix.t >= 1 ? mix.b : mix.a}`;
     for (let i = 0; i < visible.length; i += 5) {
       const x = visible[i], y = visible[i + 1], key = keyOf(x, y), h = hash(key, 1);
+      if (both && (hash(key, 23) < mix.t) !== (pass === 1)) continue;
       let sx = (x * CW - cam.x) * z, sy = (y * CH - cam.y) * z;
       const human = visible[i + 4], d = human ? 0 : decay.get(key) || 0, fade = (d ? fadeOf(key) : 1) * seen[i / 5];
       ctx.fillStyle = d ? greyed(visible[i + 3], d) : visible[i + 3];
@@ -731,6 +786,7 @@ const FIREBASE_CONFIG = {
       const g = hash(key, Math.floor(tick * (1 + d * 4) + h * 9));
       ctx.globalAlpha = (.75 - d * .3) * fade;
       ft(GLYPHS[(g * GLYPHS.length) | 0], sx + cw / 2, sy + ch / 2 + FONT_DY * z);
+    }
     }
     ctx.globalAlpha = 1;
 
@@ -774,7 +830,11 @@ const FIREBASE_CONFIG = {
         // my cursor is my ink: it empties as I write, and flashes when there is none left
         const t = performance.now(), flash = t - inkEmptyAt < 450 && Math.floor((t - inkEmptyAt) / 110) % 2 === 0;
         drawSuggestion();
-        drawCursor(caret.x, caret.y, me.color, !focused || blink === 0, inkFree ? 1 : ink / INK_MAX, flash, inkFree);
+        // my cursor takes on my colour as I lean towards the humans (fully when linked);
+        // nearly empty it blinks, faster and faster; empty, a cross blinks on it
+        const ib = inkBlink(t);
+        drawCursor(caret.x, caret.y, me.color, !focused || blink === 0, inkFree ? 1 : ink / INK_MAX, flash, inkFree ? 1 : clamp(lean, 0, 1), ib);
+        if (ib.low && !ib.empty) drawInkLow(caret.x, caret.y);
       }
     }
     placeTextarea();
@@ -828,9 +888,14 @@ const FIREBASE_CONFIG = {
   }
   // a cursor: a plain box in the writer's colour. level: how full it is, from the bottom (my cursor is
   // my ink); flash: filled, when I try to write without ink; colourful: linked to another human.
-  function drawCursor(x, y, k, solid, level = 1, flash = false, colourful = false) {
+  // colourful: 0 = plain (black, or the pastel in dark mode for the others), 1 = in the writer's colour.
+  // ib (my cursor only): how the ink blinks, from inkBlink()
+  function drawCursor(x, y, k, solid, level = 1, flash = false, colourful = 0, ib = null) {
     const p = toScreen(x, y), cw = CW * cam.z, ch = CH * cam.z;
-    k = colourful ? (LIGHT ? vivid(k) : k) : PAL.cursor || k;
+    const plain = PAL.cursor || (ib ? greyOf(k) : k), full = LIGHT ? vivid(k) : k;
+    k = colourful === true ? full : !colourful ? plain : mixHex(plain, full, colourful);
+    // nearly empty: on the blink's dark beat the whole cursor goes away (box, border and all), so it shows
+    if (ib && ib.low && !ib.empty && !ib.on && !flash) return;
     // the empty part is dark grey, so the level reads on the black
     if (level < 1) { ctx.fillStyle = PAL.cursorEmpty; ctx.globalAlpha = 1; ctx.fillRect(p.x, p.y, cw, ch); }
     ctx.fillStyle = flash ? PAL.flash : k; ctx.globalAlpha = flash ? 1 : level < 1 ? (solid ? 1 : .75) : solid ? .8 : .5;
@@ -838,7 +903,33 @@ const FIREBASE_CONFIG = {
     else if (level > 0) ctx.fillRect(p.x, p.y + ch * (1 - level), cw, ch * level);
     ctx.globalAlpha = 1;
     ctx.strokeStyle = k; ctx.lineWidth = 2; ctx.strokeRect(p.x - 1, p.y - 1, cw + 2, ch + 2);
+    // empty: a cross over the cursor, blinking, from corner to corner of its border
+    if (ib && ib.empty && ib.on && !flash) {
+      const l = p.x - 1, t = p.y - 1, r = p.x + cw + 1, b = p.y + ch + 1;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(l - 1, t - 1, r - l + 2, b - t + 2); ctx.clip();   // the ends stop at the corners
+      ctx.strokeStyle = PAL.flash; ctx.lineWidth = Math.max(2, cam.z * 1.6); ctx.lineCap = 'square';
+      ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(r, b); ctx.moveTo(r, t); ctx.lineTo(l, b); ctx.stroke();
+      ctx.restore();
+    }
   }
+  // nearly empty: a small red label just above the top right corner of my cursor (it does not blink)
+  function drawInkLow(x, y) {
+    const p = toScreen(x, y), z = cam.z, cw = CW * z, txt = 'Ink low !';
+    ctx.font = `${12 * Math.max(z, .9)}px ${FONT_MONO}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const w = ctx.measureText(txt).width + 10, h = Math.round(16 * Math.max(z, .9) / 1.2);
+    const lx = p.x + cw + 2, ly = p.y - h - 3;
+    ctx.globalAlpha = 1; ctx.fillStyle = PAL.tabBox; ctx.fillRect(lx, ly, w, h);
+    ctx.fillStyle = PAL.tabText; ctx.fillText(txt, lx + 5, ly + h / 2);
+  }
+  // my ink, blinking: below INK_LOW the cursor blinks, faster the emptier it is; empty, the cross blinks
+  let INK_LOW = 15;
+  function inkBlink(t) {
+    const low = !inkFree && ink < INK_LOW, empty = !inkFree && ink < 1;
+    const period = empty ? 380 : 180 + 320 * clamp(ink / INK_LOW, 0, 1);
+    return { low, empty, on: !low || Math.floor(t / period) % 2 === 0 };
+  }
+  let inkOn = true;
 
   // ---- Ink. My cursor itself, emptied from the top by every letter I write. It refills slowly on
   //      its own (kept between visits), or quickly by accepting the autocomplete: grey words that come
@@ -856,7 +947,7 @@ const FIREBASE_CONFIG = {
   const humanSeen = () => lean >= 0 ? SEE_BASE + (1 - SEE_BASE) * lean : SEE_BASE;
   const machineSeen = () => lean <= 0 ? SEE_BASE + (1 - SEE_BASE) * -lean : SEE_BASE * (1 - lean);
   // linked to another human nearby: my ink does not run out (set by findLinks)
-  let inkFree = false, devInfinite = false, devNoFade = false;
+  let inkFree = false, linkedReal = false, devInfinite = false, devNoFade = false;
   addEventListener('pagehide', saveInk);
   // what the autocomplete offers: the smooth, empty phrases a machine would finish your sentence with
   const SUGGESTIONS = [
@@ -918,7 +1009,7 @@ const FIREBASE_CONFIG = {
       });
       ctx.font = `${12 * Math.max(z, .9)}px ${FONT_MONO}`; ctx.textAlign = 'left';
       const tx = p.x + [...s].length * cw + 5, tw = ctx.measureText('tab').width + 6;
-      ctx.globalAlpha = .6 * a; ctx.fillStyle = PAL.tabBox; ctx.fillRect(tx, p.y + ch / 2 - 7, tw, 14);
+      ctx.globalAlpha = a; ctx.fillStyle = PAL.tabBox; ctx.fillRect(tx, p.y + ch / 2 - 7, tw, 14);
       ctx.globalAlpha = a; ctx.fillStyle = PAL.tabText; ctx.fillText('tab', tx + 3, p.y + ch / 2);
       ctx.globalAlpha = 1;
     }
@@ -958,7 +1049,7 @@ const FIREBASE_CONFIG = {
     } else {
       const v = { c: /\s/.test(ch) ? ' ' : ch, k, o: owner };
       if (under) v.u = under;
-      if (owner === me.id && inkFree) v.l = 1;   // written while linked to another human: in colour, for good
+      if (owner === me.id && linkedReal) v.l = 1;   // written while linked to another (real) human: in colour, for good
       cellSet(key, v); keySound(key, owner, false);
       if (db) ref(`cells/${x}_${y}`).set(v).catch(() => {});
       if (owner === me.id && !quiet) disturb(x, y, owner);
@@ -1090,6 +1181,12 @@ const FIREBASE_CONFIG = {
     if (e.ctrlKey || e.metaKey) zoomAt(e.clientX, e.clientY, cam.z * Math.exp(-e.deltaY * .01));
     else { cam.x += e.deltaX / cam.z; cam.y += e.deltaY / cam.z; wrapCam(); dirty = true; }
   }, { passive: false });
+  // back to my cursor: the camera centres on it again, and I can keep writing
+  $('homeBtn').addEventListener('click', () => {
+    if (!live) return;
+    centerOn(caret.x + .5, caret.y + .5);
+    ta.focus({ preventScroll: true });
+  });
   $('zin').addEventListener('click', () => zoomAt(vw / 2, vh / 2, cam.z * 1.5));
   $('zout').addEventListener('click', () => zoomAt(vw / 2, vh / 2, cam.z / 1.5));
   // the "?" opens the about text; a click outside the text (or Escape) closes it
@@ -1196,7 +1293,7 @@ const FIREBASE_CONFIG = {
       if (key < 0 || !nv) return;
       const u = cleanCell(v.u); if (u) nv.u = u;
       const old = cells.get(key) || null;
-      if (old && old.c === nv.c && old.k === nv.k && old.o === nv.o) return;   // our own write, echoed back
+      if (old && old.c === nv.c && old.k === nv.k && old.o === nv.o && !old.l === !nv.l) return;   // our own write, echoed back
       if (loaded) keySound(key, nv.o, false);
       cellSet(key, nv);
       // someone else typing: the machine text around their keystroke is shaken too
@@ -1871,6 +1968,7 @@ const FIREBASE_CONFIG = {
         if (Math.floor(ink) !== before) { dirty = true; if (Math.floor(ink) % 5 === 0) saveInk(); }
       }
       if (t - inkEmptyAt < 500) dirty = true;
+      if (live) { const on = inkBlink(t).on; if (on !== inkOn) { inkOn = on; dirty = true; } }
       stepSuggestion(t);
       stepWarm(dt);
       stepReveal(t);
@@ -2061,17 +2159,6 @@ const FIREBASE_CONFIG = {
   {
     const hex6 = k => typeof k === 'string' && /^#[0-9a-f]{3}$/i.test(k) ? '#' + [...k.slice(1)].map(c => c + c).join('') : k;
     const cssVar = (n, v) => document.documentElement.style.setProperty(n, v);
-    const FONTS = ['VT323', 'Silkscreen', 'Pixelify Sans', 'Press Start 2P', 'Space Mono', 'IBM Plex Mono', 'JetBrains Mono', 'DM Mono', 'Courier Prime', 'Major Mono Display', 'Menlo'];
-    const loaded = new Set(['VT323', 'Menlo']);
-    function loadFont(name) {
-      if (!loaded.has(name)) {
-        loaded.add(name);
-        const l = document.createElement('link'); l.rel = 'stylesheet';
-        l.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(name).replace(/%20/g, '+')}&display=swap`;
-        document.head.appendChild(l);
-      }
-      document.fonts.load(`21px "${name}"`).then(() => { dirty = true; }).catch(() => {});
-    }
     // every setting: its default, and what changing it does
     const C = (key, label, pal, css) => ({ key, label, group: 'Colours', type: 'color', def: hex6(PAL[pal]) ?? null, set: v => {
       PAL[pal] = v; if (pal === 'bg') { PAL.back = v; cssVar('--ocean', v || ''); } if (css) cssVar(css, v || '');
@@ -2081,10 +2168,9 @@ const FIREBASE_CONFIG = {
     const B = (group, key, label, def, set) => ({ key, label, group, type: 'check', def, set });
     const SETTINGS = [
       { key: 'theme', label: 'Mode (reloads the page, colours reset)', group: 'Look', type: 'select', options: ['light', 'dark'], def: LIGHT ? 'light' : 'dark', set: () => {} },
-      { key: 'font', label: 'Font', group: 'Look', type: 'font', def: 'VT323', set: v => {
-        loadFont(v); FONT_MONO = `"${v}", ui-monospace, Menlo, monospace`;
-        cssVar('--font-mono', FONT_MONO); cssVar('--font-label', FONT_MONO); dirty = true;
-      } },
+      { key: 'fontMachine', label: 'Font: machine (left)', group: 'Look', type: 'font', def: STAGE_FONTS[0], set: v => setStageFont(0, v) },
+      { key: 'fontMiddle', label: 'Font: in between (middle)', group: 'Look', type: 'font', def: STAGE_FONTS[1], set: v => setStageFont(1, v) },
+      { key: 'fontHuman', label: 'Font: human (right)', group: 'Look', type: 'font', def: STAGE_FONTS[2], set: v => setStageFont(2, v) },
       N('Look', 'fontSize', 'Letter size', 21, 10, 30, 1, v => { FONT_PX = v; }),
       N('Look', 'fontDy', 'Letter height in its cell', 1, -6, 6, .5, v => { FONT_DY = v; }),
       C('bg', 'Background', 'bg'),
@@ -2107,13 +2193,14 @@ const FIREBASE_CONFIG = {
       N('Pharmakon', 'leanAuto', 'Lean per letter of autocomplete (→ machine)', LEAN_AUTO, 0, .05, .001, v => { LEAN_AUTO = v; }),
       N('Ink', 'inkRegen', 'Ink back per second, waiting', INK_REGEN, 0, 5, .05, v => { INK_REGEN = v; }),
       N('Ink', 'inkPerTab', 'Ink back per autocomplete letter', INK_PER_TAB, 0, 10, .5, v => { INK_PER_TAB = v; }),
+      N('Ink', 'inkLow', 'Cursor blinks below this much ink', INK_LOW, 0, 50, 1, v => { INK_LOW = v; }),
       N('Ink', 'suggestDelay', 'Autocomplete delay (ms)', SUGGEST_DELAY, 0, 3000, 50, v => { SUGGEST_DELAY = v; }),
       B('Ink', 'infinite', 'Infinite ink', false, v => { devInfinite = v; findLinks(); }),
       N('Link', 'warmIn', 'Colour comes back around a link in (ms)', WARM_IN, 500, 30000, 500, v => { WARM_IN = v; }),
       N('Link', 'warmOut', 'Colour goes away in (ms)', WARM_OUT, 500, 30000, 500, v => { WARM_OUT = v; }),
       N('Link', 'testMs', 'TEST: fake human stays (ms)', TEST_MS, 5000, 300000, 5000, v => { TEST_MS = v; }),
       B('Interface', 'testBtn', 'Show the TEST button', true, v => { testBtn.style.visibility = v ? '' : 'hidden'; }),
-      B('Interface', 'zoomBtns', 'Show zoom and ? buttons', true, v => { $('zoom').style.visibility = v ? '' : 'hidden'; }),
+      B('Interface', 'zoomBtns', 'Show the cursor, zoom and ? buttons', true, v => { $('zoom').style.visibility = v ? '' : 'hidden'; }),
       B('Interface', 'hud', 'Show "you" when idle', true, v => { hud.style.visibility = v ? '' : 'hidden'; }),
     ];
     const byKey = new Map(SETTINGS.map(o => [o.key, o]));
