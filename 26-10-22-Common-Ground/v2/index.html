@@ -26,7 +26,7 @@
   color-scheme:light;
 }
 /* v2 light mode: white ground, black writing. Remove class="light" from <html> to go back to dark mode. */
-:root.light{--ocean:#ffffff; --ink:#fff; --paper:#000}
+:root.light{--ocean:#feffff; --ink:#fff; --paper:#000}
 :root.light #zoom button:hover{background:#e6e6e6}
 :root.light #about .box{background:rgba(255,255,255,.94)}
 *{box-sizing:border-box}
@@ -78,9 +78,7 @@ body{background:var(--ocean); color:var(--paper); font-family:var(--font-mono)}
 #qIn{position:fixed; left:0; top:0; width:2px; height:20px; opacity:0; border:0; padding:0; font-size:16px; resize:none; background:transparent; color:transparent; caret-color:transparent}
 #enterHint{position:fixed; z-index:40; right:clamp(16px, 3vw, 32px); bottom:clamp(14px, 3vw, 28px); font-size:18px; letter-spacing:.04em; opacity:0; transition:opacity 1.6s ease; pointer-events:none}
 #enterHint.on{opacity:.9}
-body.arriving #hud, body.arriving #zoom, body.arriving #testBtn{display:none}
-#testBtn{position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:20; font:inherit; font-size:18px; letter-spacing:.06em; padding:4px 12px; color:var(--paper); background:var(--ink); border:1px solid var(--paper); cursor:pointer}
-#testBtn.on{background:var(--paper); color:var(--ink)}
+body.arriving #hud, body.arriving #zoom{display:none}
 /* dev panel (Ctrl+Shift+D): its own small, plain type, so it stays readable whatever font is tried */
 #dev{position:fixed; top:12px; left:12px; bottom:12px; width:330px; z-index:40; overflow:auto; background:#fff; color:#000; border:1px solid #000;
   font:12px/1.35 ui-monospace, Menlo, monospace; box-shadow:4px 4px 0 rgba(0,0,0,.15)}
@@ -125,7 +123,6 @@ body.arriving #hud, body.arriving #zoom, body.arriving #testBtn{display:none}
 <div id="hud">
   <div class="row"><span class="chip"><span id="me"></span><span>you</span></span></div>
 </div>
-<button id="testBtn" type="button" title="Test: a fake human comes to write next to you (only on this screen). Click again to stop it.">TEST</button>
 <div id="zoom">
   <button id="zin" type="button" aria-label="Zoom in">+</button>
   <button id="zout" type="button" aria-label="Zoom out">−</button>
@@ -170,9 +167,10 @@ const FIREBASE_CONFIG = {
   // ---- World. It wraps around like an old Mario level: walk off one edge and you come back on the
   //      opposite one. Every coordinate is taken modulo the size of the map.
   const ROOT = 'bvh2/cg2';
-  const CW = 11, CH = 20;                // px of world per character cell
+  const CW0 = 11, CH0 = 20;              // px of world per character cell (the land field below always uses these)
+  let CW = 15, CH = 20;                  // the cell as drawn: letter spacing and line spacing (dev panel: Text)
   const COLS = 384, ROWS = 208;          // COLS a multiple of 8 and ROWS even, so the field below tiles exactly
-  const WORLD_W = COLS * CW, WORLD_H = ROWS * CH;
+  let WORLD_W = COLS * CW, WORLD_H = ROWS * CH;
   // fonts (v2): the letters change with my lean. Machine on the left, in between in the middle, human on
   // the right; between two stages each letter takes one font or the other, more and more of the next one.
   const FONTS = ['VT323', 'Silkscreen', 'Pixelify Sans', 'Press Start 2P', 'Space Mono', 'IBM Plex Mono', 'JetBrains Mono', 'DM Mono', 'Courier Prime', 'Prestige Elite', 'Major Mono Display', 'Menlo'];
@@ -205,11 +203,27 @@ const FIREBASE_CONFIG = {
   // the two fonts around my lean, and the share of letters in the second one (0..1)
   const fontMix = () => lean < 0 ? { a: STAGE_STACKS[0], b: STAGE_STACKS[1], t: 1 + lean } : { a: STAGE_STACKS[1], b: STAGE_STACKS[2], t: lean };
   let FONT_MONO = STAGE_STACKS[1];       // the font that has most of the letters: the cursor's suggestion, the intro and the page use it
-  let FONT_PX = 21, FONT_DY = 1;        // size of the letters (world px) and how far down they sit in their cell
+  let FONT_PX = 13, FONT_DY = 0;        // size of the letters (world px) and how far down they sit in their cell
+  // more about the letters (dev panel: Text)
+  let FONT_DX = 0;                       // how far right they sit in their cell (world px)
+  let TEXT_STRETCH = 1;                  // letter width: < 1 narrower, > 1 wider (the cell stays the same)
+  let TEXT_BOLD = .3;                    // letters are drawn twice this far apart (world px): 0 = thin, more = bolder
+  let TEXT_ALPHA = 1;                    // opacity of every letter
+  let BACK_ALPHA = .8;                   // opacity of the box behind the letters
+  let BACK_GAP = true;                   // a single space between two letters keeps the box
+  let TEXT_CASE = 'as typed';            // 'as typed', 'UPPER' or 'lower' (only how it is shown)
+  const shownCase = t => TEXT_CASE === 'UPPER' ? t.toUpperCase() : TEXT_CASE === 'lower' ? t.toLowerCase() : t;
+  // change the cell (letter spacing, line spacing), keeping the middle of the screen where it is
+  function setCell(w, h) {
+    const mx = (cam.x + vw / cam.z / 2) / CW, my = (cam.y + vh / cam.z / 2) / CH;
+    CW = w; CH = h; WORLD_W = COLS * CW; WORLD_H = ROWS * CH;
+    cam.x = mx * CW - vw / cam.z / 2; cam.y = my * CH - vh / cam.z / 2;
+    wrapCam(); placeTextarea(); dirty = true;
+  }
   // colours of what the canvas draws, for each mode (the page's own colours are CSS variables)
   const LIGHT = document.documentElement.classList.contains('light');
   const PAL = LIGHT ? {
-    bg: '#fff', back: '#fff', human: '#000000', machine: '#4a4a4a', cursor: '#000000', cursorEmpty: '#dcdde0', flash: '#000',
+    bg: '#feffff', back: '#feffff', human: '#000000', machine: '#4a4a4a', cursor: '#000000', cursorEmpty: '#dcdde0', flash: '#000',
     sugBox: '#eceef1', sugText: '#9a9fa8', tabBox: '#b84a45', tabText: '#fff', sel: 'rgba(0,0,0,.08)', selLine: '#000',
     link: '#000000', pulse: '#9a9fa8', decayTo: 205, caret: '#000',
   } : {
@@ -220,7 +234,7 @@ const FIREBASE_CONFIG = {
   const ZMIN = .6, ZMAX = 3.2;           // you can step back a little, never far
   const ZSTART = 1.8;                    // close enough to read
   const ZBLUR = .8;                      // below this, all text is only a swarm of marks
-  const CALM_BUG = .002;                 // share of calm machine letters glitching for a moment, here and there
+  let CALM_BUG = .002;                   // share of calm machine letters glitching for a moment, here and there
   const BUG_SPREAD = 1.6;                // decay × this = share of machine letters glitching (typing nearby wakes them)
   const MODEL = 'SmolLM2-360M-Instruct-q4f16_1-MLC', MODEL_F32 = 'SmolLM2-360M-Instruct-q4f32_1-MLC';
   const WEBLLM = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.84/+esm';
@@ -264,7 +278,6 @@ const FIREBASE_CONFIG = {
   // towards the humans; linked humans write in colour, and the human text around them warms up slowly
   let WARM_IN = 5000, WARM_OUT = 8000; // ms for the colour around a link to come all the way, and to go
   const WARM_RX = 44, WARM_RY = 16;      // cells around the middle of a link that take on colour
-  let TEST_MS = 45000;                 // ms the TEST button's fake human stays
   let SUGGEST_DELAY = 400;             // ms after a keystroke before the autocomplete shows, like a code copilot
   let bots = {};                         // persona -> { id, k, pieces }, mirrored from the database
   let swarm = {};                        // drone index -> { id, k, pieces, kind }, mirrored too
@@ -275,7 +288,7 @@ const FIREBASE_CONFIG = {
   // ---- Land grows out of the text. Every written letter adds a soft bump of mass to a coarse field;
   //      wherever the mass, roughened by noise, passes a threshold, there is land. It is not drawn (v2),
   //      but the machines use it to find where to write.
-  const F = 8, FW = WORLD_W / F, FH = WORLD_H / F;   // mass field, 8 world px per value
+  const F = 8, FW = COLS * CW0 / F, FH = ROWS * CH0 / F;   // mass field, 8 world px per value
   const R = 24;                                       // reach of one letter, in field px (192 world px)
   const T = 4;                                        // mass needed for land: a short word makes an islet
   const DENS = new Float32Array(FW * FH);
@@ -296,7 +309,7 @@ const FIREBASE_CONFIG = {
   };
   const fbm = (x, y, px, py, oct) => { let s = 0, amp = .5; for (let i = 0; i < oct; i++) { s += amp * noise(x, y, px, py); amp *= .5; x *= 2; y *= 2; px *= 2; py *= 2; } return s; };
   {
-    const P1x = Math.round(WORLD_W / 150), P1y = Math.round(WORLD_H / 150), P2x = Math.round(WORLD_W / 45), P2y = Math.round(WORLD_H / 45);
+    const P1x = Math.round(COLS * CW0 / 150), P1y = Math.round(ROWS * CH0 / 150), P2x = Math.round(COLS * CW0 / 45), P2y = Math.round(ROWS * CH0 / 45);
     for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
       const u = x / FW, v = y / FH;
       NM[y * FW + x] = Math.max(0, .1 + 1.9 * fbm(u * P1x + 3, v * P1y, P1x, P1y, 6) - .35 * noise(u * P2x, v * P2y, P2x, P2y));
@@ -308,8 +321,8 @@ const FIREBASE_CONFIG = {
     const d = Math.hypot(dx, dy);
     if (d < R) { KX.push(dx); KY.push(dy); KW.push((1 - d / R) ** 2); }
   }
-  // field px of a cell; works on unwrapped cell coordinates too, since FW * F === COLS * CW
-  const fxOf = x => Math.floor((x * CW + CW / 2) / F), fyOf = y => Math.floor((y * CH + CH / 2) / F);
+  // field px of a cell; works on unwrapped cell coordinates too, since FW * F === COLS * CW0
+  const fxOf = x => Math.floor((x * CW0 + CW0 / 2) / F), fyOf = y => Math.floor((y * CH0 + CH0 / 2) / F);
   const isLand = (cx, cy) => { const i = mod(fyOf(cy), FH) * FW + mod(fxOf(cx), FW); return DENS[i] * NM[i] > T; };
 
   function mass(x, y, s) {
@@ -740,8 +753,9 @@ const FIREBASE_CONFIG = {
     for (let i = 0; i < visible.length; i += 5) {
       const x = visible[i], y = visible[i + 1];
       // a single space between two letters keeps the backing, so a sentence reads as one label
-      const gap = !cells.has(keyOf(x + 1, y)) && cells.has(keyOf(x + 2, y)) ? 2 : 1;
-      ctx.globalAlpha = .86 * (dying.size ? fadeOf(keyOf(x, y)) : 1) * seen[i / 5];
+      const gap = BACK_GAP && !cells.has(keyOf(x + 1, y)) && cells.has(keyOf(x + 2, y)) ? 2 : 1;
+      if (!BACK_ALPHA) break;
+      ctx.globalAlpha = BACK_ALPHA * (dying.size ? fadeOf(keyOf(x, y)) : 1) * seen[i / 5];
       ctx.fillStyle = PAL.back;
       ctx.fillRect((x * CW - cam.x) * z, (y * CH - cam.y) * z, cw * gap + .6, ch + .6);
     }
@@ -751,8 +765,11 @@ const FIREBASE_CONFIG = {
     const main = mix.t < .5 ? mix.a : mix.b;
     if (main !== FONT_MONO) { FONT_MONO = main; document.documentElement.style.setProperty('--font-mono', main); document.documentElement.style.setProperty('--font-label', main); }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const tick = now / 380, bo = .35 * z;   // bo: letters drawn twice, a hair apart, a little bolder
-    const ft = (t, x, y) => { ctx.fillText(t, x, y); ctx.fillText(t, x + bo, y); };
+    const tick = now / 380, bo = TEXT_BOLD * z / TEXT_STRETCH;   // bo: letters drawn twice, a hair apart, a little bolder
+    // stretched letters: the canvas is squeezed sideways, so x is divided by the stretch
+    const dx = FONT_DX * z, sxk = 1 / TEXT_STRETCH;
+    const ft = (t, x, y) => { t = shownCase(t); x = (x + dx) * sxk; y += FONT_DY * z; ctx.fillText(t, x, y); if (bo) ctx.fillText(t, x + bo, y); };
+    ctx.save(); ctx.scale(TEXT_STRETCH, 1);
     for (let pass = 0; pass < (both ? 2 : 1); pass++) {
     ctx.font = `${FONT_PX * z}px ${both ? (pass ? mix.b : mix.a) : mix.t >= 1 ? mix.b : mix.a}`;
     for (let i = 0; i < visible.length; i += 5) {
@@ -772,22 +789,23 @@ const FIREBASE_CONFIG = {
       if (far) {
         // further out, only small marks; the glitching ones shuffle about, like ants
         const g = bug ? hash(key, Math.floor(tick + h * 9)) : h;
-        ctx.globalAlpha = .75 * fade;
-        ctx.fillRect(sx + cw * (.1 + g * .25), sy + ch * (.3 + (g * 7 % 1) * .25), cw * (.35 + h * .4), ch * .28);
+        ctx.globalAlpha = .75 * fade * TEXT_ALPHA;
+        ctx.fillRect((sx + cw * (.1 + g * .25)) * sxk, sy + ch * (.3 + (g * 7 % 1) * .25), cw * (.35 + h * .4) * sxk, ch * .28);
         continue;
       }
       // human text is always clear
       // (leaning towards the machines, human letters glitch like theirs; mine and those written linked never do)
-      if (human && !(leanM > 0 && hash(key, Math.floor(now / 700 + h * 7)) < CALM_BUG * leanM && !isMine(key))) { ctx.globalAlpha = fade; ft(visible[i + 2], sx + cw / 2, sy + ch / 2 + FONT_DY * z); continue; }
+      if (human && !(leanM > 0 && hash(key, Math.floor(now / 700 + h * 7)) < CALM_BUG * leanM && !isMine(key))) { ctx.globalAlpha = fade * TEXT_ALPHA; ft(visible[i + 2], sx + cw / 2, sy + ch / 2); continue; }
       // machine text: calm and readable, except the glitching letters, which keep turning into
       // other glyphs, faster as they decay
-      ctx.globalAlpha = fade;
-      if (!bug) { ft(visible[i + 2], sx + cw / 2, sy + ch / 2 + FONT_DY * z); continue; }
+      ctx.globalAlpha = fade * TEXT_ALPHA;
+      if (!bug) { ft(visible[i + 2], sx + cw / 2, sy + ch / 2); continue; }
       const g = hash(key, Math.floor(tick * (1 + d * 4) + h * 9));
-      ctx.globalAlpha = (.75 - d * .3) * fade;
-      ft(GLYPHS[(g * GLYPHS.length) | 0], sx + cw / 2, sy + ch / 2 + FONT_DY * z);
+      ctx.globalAlpha = (.75 - d * .3) * fade * TEXT_ALPHA;
+      ft(GLYPHS[(g * GLYPHS.length) | 0], sx + cw / 2, sy + ch / 2);
     }
     }
+    ctx.restore();
     ctx.globalAlpha = 1;
 
     // selection
@@ -1005,7 +1023,8 @@ const FIREBASE_CONFIG = {
       [...s].forEach((c, i) => {
         if (/\s/.test(c)) return;
         ctx.globalAlpha = .92; ctx.fillStyle = PAL.sugBox; ctx.fillRect(p.x + i * cw, p.y, cw + .6, ch + .6);   // grey boxes: covers what is under it, unlike real text
-        ctx.globalAlpha = a; ctx.fillStyle = PAL.sugText; ctx.fillText(c, p.x + i * cw + cw / 2, p.y + ch / 2);
+        ctx.globalAlpha = a; ctx.fillStyle = PAL.sugText;
+        ctx.save(); ctx.scale(TEXT_STRETCH, 1); ctx.fillText(shownCase(c), (p.x + i * cw + cw / 2 + FONT_DX * z) / TEXT_STRETCH, p.y + ch / 2 + FONT_DY * z); ctx.restore();
       });
       ctx.font = `${12 * Math.max(z, .9)}px ${FONT_MONO}`; ctx.textAlign = 'left';
       const tx = p.x + [...s].length * cw + 5, tw = ctx.measureText('tab').width + 6;
@@ -1984,52 +2003,6 @@ const FIREBASE_CONFIG = {
   requestAnimationFrame(frame);
   connect();
 
-  // ---- TEST: a fake human, only on this screen, comes next to my cursor and writes for a while, so
-  //      the link, the endless ink and the colour can be tried alone. Nothing is sent to the database.
-  //      While it runs, the button shows how far I lean (− machine, + human).
-  const testBtn = $('testBtn');
-  let testing = null;
-  const TEST_LINES = ['i was here before the bots', 'my grandmother wrote letters by hand', 'this one is not autocompleted',
-    'we are still here, typing slowly', 'nobody told me what to write', 'two cursors, one sentence'];
-  testBtn.addEventListener('click', () => {
-    if (testing) { testing.end = 0; testing.step(); return; }   // a second click stops it
-    const id = 'test-' + randId(), k = pick(PASTELS.filter(c => c !== me.color));
-    const t = { id, k, x: mod(caret.x - 6, COLS), y: mod(caret.y + 2, ROWS), lx: 0, line: pick(TEST_LINES), i: 0, saved: new Map(), end: performance.now() + TEST_MS, rows: 0 };
-    t.lx = t.x; testing = t; t.step = () => step();
-    cursors.set(id, { x: t.x, y: t.y, k });
-    testBtn.classList.add('on');
-    let timer = 0;
-    const step = () => {
-      clearTimeout(timer);
-      if (testing !== t) return;
-      if (performance.now() > t.end) {
-        // gone: its cursor and its letters, and what was under them comes back
-        cursors.delete(id);
-        for (const [key, old] of t.saved) { if (old) cellSet(key, old); else cellDel(key); }
-        testing = null; testBtn.classList.remove('on'); testBtn.textContent = 'TEST'; dirty = true;
-        return;
-      }
-      // stays close to me: if I have gone away, it walks over
-      const dx = wdelta(caret.x - t.x, COLS), dy = wdelta(caret.y - t.y, ROWS);
-      // stays within reach of me (lines start a little left of my cursor, so they stay linked);
-      // when it walks over, it starts on a fresh row, never over what it already wrote
-      if (Math.abs(dx) > LINK_W - 6 || Math.abs(dy) > LINK_H - 2) { t.rows = (t.rows + 2) % 8; t.x = mod(caret.x - 6, COLS); t.y = mod(caret.y + 2 + t.rows, ROWS); t.lx = t.x; t.i = 0; t.line = pick(TEST_LINES); }
-      else if (t.i >= t.line.length) { t.x = t.lx; t.y = mod(t.y + 1, ROWS); t.i = 0; t.line = pick(TEST_LINES); }
-      else {
-        const ch = t.line[t.i++], key = keyOf(t.x, t.y);
-        if (!t.saved.has(key)) t.saved.set(key, cells.get(key) || null);
-        if (ch === ' ') cellDel(key);
-        else { const v = { c: ch, k, o: id }; if (linkedIds.has(id)) v.l = 1; cellSet(key, v); keySound(key, id, false); }
-        t.x = mod(t.x + 1, COLS);
-      }
-      cursors.set(id, { x: t.x, y: t.y, k });
-      testBtn.textContent = `STOP TEST · lean ${lean >= 0 ? '+' : ''}${lean.toFixed(2)}`;
-      dirty = true;
-      timer = setTimeout(step, 140 + Math.random() * 220);
-    };
-    step();
-  });
-
   // ---- "you" appears after a few seconds of doing nothing, and goes away at the next gesture
   const hud = $('hud');
   let idleTimer = 0;
@@ -2171,8 +2144,18 @@ const FIREBASE_CONFIG = {
       { key: 'fontMachine', label: 'Font: machine (left)', group: 'Look', type: 'font', def: STAGE_FONTS[0], set: v => setStageFont(0, v) },
       { key: 'fontMiddle', label: 'Font: in between (middle)', group: 'Look', type: 'font', def: STAGE_FONTS[1], set: v => setStageFont(1, v) },
       { key: 'fontHuman', label: 'Font: human (right)', group: 'Look', type: 'font', def: STAGE_FONTS[2], set: v => setStageFont(2, v) },
-      N('Look', 'fontSize', 'Letter size', 21, 10, 30, 1, v => { FONT_PX = v; }),
-      N('Look', 'fontDy', 'Letter height in its cell', 1, -6, 6, .5, v => { FONT_DY = v; }),
+      N('Text', 'fontSize', 'Letter size', FONT_PX, 10, 30, 1, v => { FONT_PX = v; }),
+      N('Text', 'letterSpacing', 'Letter spacing (cell width, world px)', CW, 5, 30, .5, v => setCell(v, CH)),
+      N('Text', 'lineSpacing', 'Line spacing (cell height, world px)', CH, 10, 50, .5, v => setCell(CW, v)),
+      N('Text', 'stretch', 'Letter width (stretch)', 1, .4, 2.5, .05, v => { TEXT_STRETCH = v; }),
+      N('Text', 'bold', 'Boldness (double stroke offset)', TEXT_BOLD, 0, 3, .05, v => { TEXT_BOLD = v; }),
+      N('Text', 'fontDy', 'Letter height in its cell', FONT_DY, -6, 6, .5, v => { FONT_DY = v; }),
+      N('Text', 'fontDx', 'Letter shift in its cell (right)', 0, -6, 6, .5, v => { FONT_DX = v; }),
+      N('Text', 'textAlpha', 'Letter opacity', 1, 0, 1, .01, v => { TEXT_ALPHA = v; }),
+      N('Text', 'backAlpha', 'Box behind letters: opacity', BACK_ALPHA, 0, 1, .01, v => { BACK_ALPHA = v; }),
+      B('Text', 'backGap', 'Box joins words over a single space', true, v => { BACK_GAP = v; }),
+      { key: 'textCase', label: 'Case (display only)', group: 'Text', type: 'select', options: ['as typed', 'UPPER', 'lower'], def: 'as typed', set: v => { TEXT_CASE = v; } },
+      N('Text', 'glitch', 'Machine letters glitching, calm (share)', CALM_BUG, 0, .1, .001, v => { CALM_BUG = v; }),
       C('bg', 'Background', 'bg'),
       C('human', 'Human text (when not in colour)', 'human'),
       C('machine', 'Machine text', 'machine'),
@@ -2198,8 +2181,6 @@ const FIREBASE_CONFIG = {
       B('Ink', 'infinite', 'Infinite ink', false, v => { devInfinite = v; findLinks(); }),
       N('Link', 'warmIn', 'Colour comes back around a link in (ms)', WARM_IN, 500, 30000, 500, v => { WARM_IN = v; }),
       N('Link', 'warmOut', 'Colour goes away in (ms)', WARM_OUT, 500, 30000, 500, v => { WARM_OUT = v; }),
-      N('Link', 'testMs', 'TEST: fake human stays (ms)', TEST_MS, 5000, 300000, 5000, v => { TEST_MS = v; }),
-      B('Interface', 'testBtn', 'Show the TEST button', true, v => { testBtn.style.visibility = v ? '' : 'hidden'; }),
       B('Interface', 'zoomBtns', 'Show the cursor, zoom and ? buttons', true, v => { $('zoom').style.visibility = v ? '' : 'hidden'; }),
       B('Interface', 'hud', 'Show "you" when idle', true, v => { hud.style.visibility = v ? '' : 'hidden'; }),
     ];
